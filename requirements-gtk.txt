@@ -1,0 +1,8 @@
+# Interface GTK 4 (ytgrab-gtk.py)
+# PyGObject est de préférence fourni par la distribution :
+#   Debian/Ubuntu : sudo apt install python3-gi gir1.2-gtk-4.0
+#   Fedora        : sudo dnf install python3-gobject gtk4
+#   Arch          : sudo pacman -S python-gobject gtk4
+# ytgrab-gtk.py crée alors .venv-system (Python système + --system-site-packages).
+# Installation via pip (compilation : libgirepository1.0-dev, libcairo2-dev, pkg-config) :
+PyGObject>=3.42

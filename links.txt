@@ -1,0 +1,23 @@
+# Liens YouTube à télécharger (une URL par ligne, ou du texte libre :
+# ytgrab extrait et dédoublonne automatiquement les liens qu'il trouve).
+# Les lignes commençant par # sont des commentaires.
+https://www.youtube.com/watch?v=ZbZSe6N_BXs
+https://youtube.com/shorts/FUTN0c8M4Lg?is=PoUaygURhK_DRFNM
+https://youtube.com/shorts/lKVy58XoANI?is=K5bp-CKad7eFpXHb
+https://youtu.be/cwLMTlOxCes?is=t87QMN3CPYm8G3VB
+https://youtu.be/m3xfP4M50wo?is=VkMGDt0gkBABLZ1U
+https://youtu.be/yDSK91mUNLU?is=vkFjgFw4APFr6fTn
+https://youtu.be/s08dzwsWQOQ?is=2Y8ZsqHtqkVZeEnv
+https://youtu.be/ZbZSe6N_BXs?is=bf0rADXu3uhgG4pW
+https://youtu.be/0l4TC_a110s?is=pKccskeClnu3I5uV
+https://youtube.com/shorts/pPD5LLxzq9g?is=pl0vd1KadAm_Z2km
+https://www.youtube.com/watch?v=Weaom4-AAcM
+https://youtu.be/57atm5N7LyY?is=mrte1OrwGIrheep2
+https://youtu.be/_qeb7--JpVA?is=bZzIe6PTumVCWFhp
+https://youtu.be/_qeb7--JpVA?is=bZzIe6PTumVCWFhp
+https://youtu.be/0jq1H8Jb2w4?is=0JMDmGGLix7zkGwB
+https://www.youtube.com/watch?v=eHe0UTJdVU4
+https://www.youtube.com/watch?v=s7hPBCLVkP4
+https://www.youtube.com/watch?v=fmMNlmn1DPc&list=PLAE6183BE2D4B6DC8&index=1
+https://www.youtube.com/watch?v=GOsfvjwwe2E
+https://youtu.be/9eqGTW9o8hQ?is=ngurE92g3f8pDsJY

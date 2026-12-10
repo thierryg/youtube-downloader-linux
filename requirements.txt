@@ -1,0 +1,4 @@
+# Dépendances Python de ytgrab
+# (ffmpeg/ffprobe sont des binaires système : sudo apt install ffmpeg)
+# L'extra [default] apporte yt-dlp-ejs (déchiffrement YouTube), certifi, brotli, websockets…
+yt-dlp[default]>=2025.11.12

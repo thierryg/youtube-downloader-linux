@@ -1,0 +1,13 @@
+.venv/
+.venv-system/
+.venv-gtk/
+__pycache__/
+*.pyc
+.pytest_cache/
+# fichiers produits
+telechargements/
+mp3/
+*.part
+*.log
+.ytgrab-tmp/
+.ytgrab-archive.json
