@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-import ytgrabber.core as ytgrab
-from ytgrabber.core import (AUDIO_FORMATS, Archive, EventBus, EventKind, Settings, State, Track,
+import generic_video_downloader.core as gvd
+from generic_video_downloader.core import (AUDIO_FORMATS, Archive, EventBus, EventKind, Settings, State, Track,
                     TrackStore, UrlParser)
 
 
@@ -55,22 +55,22 @@ def test_links_file_parses() -> None:
 
 # ── Utilitaires ──────────────────────────────────────────────────────────────
 def test_sanitize_filename_removes_forbidden() -> None:
-    assert ytgrab.sanitize_filename('a/b\\c:d*e?f"g<h>i|j') == "a b c d e f g h i j"
+    assert gvd.sanitize_filename('a/b\\c:d*e?f"g<h>i|j') == "a b c d e f g h i j"
 
 
 def test_sanitize_filename_limits_bytes_without_breaking_utf8() -> None:
-    name = ytgrab.sanitize_filename("é" * 200, max_bytes=21)
+    name = gvd.sanitize_filename("é" * 200, max_bytes=21)
     assert len(name.encode("utf-8")) <= 21
     assert name == "é" * 10
 
 
 @pytest.mark.parametrize("raw", ["", "   ", "...", "///"])
 def test_sanitize_filename_never_empty(raw: str) -> None:
-    assert ytgrab.sanitize_filename(raw) == "media"
+    assert gvd.sanitize_filename(raw) == "media"
 
 
 def test_build_tags_splits_artist_and_cleans_noise() -> None:
-    tags = ytgrab.build_tags({"title": "Pharrell Williams - Happy (Official Video)",
+    tags = gvd.build_tags({"title": "Pharrell Williams - Happy (Official Video)",
                               "upload_date": "20131121", "webpage_url": "https://y/x"})
     assert tags["artist"] == "Pharrell Williams"
     assert tags["title"] == "Happy"
@@ -79,31 +79,31 @@ def test_build_tags_splits_artist_and_cleans_noise() -> None:
 
 
 def test_build_tags_pipe_is_not_an_artist_separator() -> None:
-    tags = ytgrab.build_tags({"title": "Tom Rosenthal | Go Solo (Lyric Video)", "uploader": "Tom Rosenthal"})
+    tags = gvd.build_tags({"title": "Tom Rosenthal | Go Solo (Lyric Video)", "uploader": "Tom Rosenthal"})
     assert tags["artist"] == "Tom Rosenthal"
     assert tags["title"] == "Tom Rosenthal | Go Solo"
 
 
 def test_build_tags_prefers_explicit_metadata_and_strips_topic() -> None:
-    assert ytgrab.build_tags({"title": "X - Y", "track": "Song", "artist": "Band"})["artist"] == "Band"
-    assert ytgrab.build_tags({"title": "Song", "uploader": "Band - Topic"})["artist"] == "Band"
+    assert gvd.build_tags({"title": "X - Y", "track": "Song", "artist": "Band"})["artist"] == "Band"
+    assert gvd.build_tags({"title": "Song", "uploader": "Band - Topic"})["artist"] == "Band"
 
 
 def test_text_bar() -> None:
-    assert ytgrab.text_bar(0, 10) == "░" * 10
-    assert ytgrab.text_bar(1, 10) == "█" * 10
-    assert len(ytgrab.text_bar(0.33, 10)) == 10
-    assert ytgrab.text_bar(0.5, 10, unicode_ok=False) == "#####-----"
-    assert ytgrab.text_bar(7, 4) == "████"  # bornée
+    assert gvd.text_bar(0, 10) == "░" * 10
+    assert gvd.text_bar(1, 10) == "█" * 10
+    assert len(gvd.text_bar(0.33, 10)) == 10
+    assert gvd.text_bar(0.5, 10, unicode_ok=False) == "#####-----"
+    assert gvd.text_bar(7, 4) == "████"  # bornée
 
 
 def test_human_formats() -> None:
-    assert ytgrab.human_size(None) == "-"
-    assert ytgrab.human_size(512) == "512 o"
-    assert ytgrab.human_size(1536) == "1.5 Kio"
-    assert ytgrab.human_eta(None) == "--:--"
-    assert ytgrab.human_eta(75) == "01:15"
-    assert ytgrab.human_eta(3725) == "1h02"
+    assert gvd.human_size(None) == "-"
+    assert gvd.human_size(512) == "512 o"
+    assert gvd.human_size(1536) == "1.5 Kio"
+    assert gvd.human_eta(None) == "--:--"
+    assert gvd.human_eta(75) == "01:15"
+    assert gvd.human_eta(3725) == "1h02"
 
 
 # ── Profils de format ────────────────────────────────────────────────────────
@@ -117,9 +117,9 @@ def test_audio_codec_args() -> None:
 
 
 def test_every_format_is_consistent() -> None:
-    for f in ytgrab.AUDIO_FORMATS.values():
+    for f in gvd.AUDIO_FORMATS.values():
         assert f.ext and f.muxer and f.codec and f.label
-    for f in ytgrab.VIDEO_FORMATS.values():
+    for f in gvd.VIDEO_FORMATS.values():
         assert f.ext and f.muxer and f.audio_fallback and f.video_fallback
 
 
@@ -133,10 +133,10 @@ def test_settings_flags_and_description() -> None:
 
 def test_wizard_choices_cover_settings() -> None:
     s = Settings()
-    for ch in ytgrab.build_choices():
+    for ch in gvd.build_choices():
         assert hasattr(s, ch.key)
         assert ch.options[ch.index_of(getattr(s, ch.key))][0] == getattr(s, ch.key)
-    quality = next(c for c in ytgrab.build_choices() if c.key == "audio_bitrate")
+    quality = next(c for c in gvd.build_choices() if c.key == "audio_bitrate")
     assert quality.enabled(Settings(audio_format="mp3"))
     assert not quality.enabled(Settings(audio_format="wav"))  # sans perte : pas de qualité
 
@@ -200,14 +200,14 @@ def test_track_overall_progress() -> None:
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 def test_parse_args_defaults() -> None:
-    a = ytgrab.parse_args([])
+    a = gvd.parse_args([])
     assert a.mode is None and a.ui is None and a.retries == 3 and a.file == []
 
 
 def test_parse_args_full() -> None:
-    a = ytgrab.parse_args(["-m", "both", "-a", "flac", "-v", "webm", "-q", "720", "-j", "5",
+    a = gvd.parse_args(["-m", "both", "-a", "flac", "-v", "webm", "-q", "720", "-j", "5",
                            "-o", "/tmp/x", "URL"])
-    app = ytgrab.Application(a)
+    app = gvd.Application(a)
     s = app._settings_from_args()
     assert (s.mode, s.audio_format, s.video_format, s.video_quality, s.jobs) == \
            ("both", "flac", "webm", "720", 5)
@@ -217,4 +217,4 @@ def test_parse_args_full() -> None:
 @pytest.mark.parametrize("bad", [["-a", "aiff"], ["-j", "0"], ["-q", "999"], ["-m", "karaoke"]])
 def test_parse_args_rejects_invalid(bad: list[str]) -> None:
     with pytest.raises(SystemExit):
-        ytgrab.parse_args(bad)
+        gvd.parse_args(bad)

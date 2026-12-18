@@ -21,10 +21,10 @@ if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
 
 from gi.repository import GLib, Gtk  # noqa: E402
 
-import ytgrabber.core as ytgrab  # noqa: E402
+import generic_video_downloader.core as gvd  # noqa: E402
 from conftest import requires_ffmpeg  # noqa: E402
 from test_pipeline import FakeDownloader, media  # noqa: E402,F401
-from ytgrabber.ui_gtk import MainWindow  # noqa: E402
+from generic_video_downloader.ui_gtk import MainWindow  # noqa: E402
 
 
 def _pump(until, timeout: float = 60) -> None:
@@ -38,7 +38,7 @@ def _pump(until, timeout: float = 60) -> None:
 
 
 def _window(tmp_path: Path, links: str = "", **kw) -> MainWindow:
-    c = ytgrab.GuiController(ytgrab.Settings(output_dir=tmp_path), links, **kw)
+    c = gvd.GuiController(gvd.Settings(output_dir=tmp_path), links, **kw)
     w = MainWindow(None, c)
     w.interactive = False
     return w
@@ -90,7 +90,7 @@ def test_full_download_updates_rows(tmp_path, media) -> None:  # noqa: F811
     _pump(lambda: w.start_btn.get_sensitive())
     assert len(w.rows) == 2
     for row in w.rows:
-        assert row.track.state is ytgrab.State.DONE
+        assert row.track.state is gvd.State.DONE
         assert row.dl.get_fraction() == 1.0 and row.conv.get_fraction() == 1.0
         assert "M4A" in row.info.get_text()
     assert w.global_bar.get_fraction() == 1.0

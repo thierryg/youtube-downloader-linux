@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Interface graphique GTK 4 (PyGObject) de ytgrab — lancée via ytgrab-gtk.py ou --ui gtk.
+"""Interface graphique GTK 4 (PyGObject) de generic-video-downloader — lancée via generic-video-downloader-gtk.py ou --ui gtk.
 
 Compatible GTK ≥ 4.0 (Ubuntu 22.04 fournit la 4.6) : seules des API présentes depuis 4.0
 sont utilisées. Les widgets sont mis à jour par GLib.timeout_add dans le thread principal.
@@ -17,7 +17,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
-from ytgrabber.core import (APP_NAME, GuiController, Settings, State, Track, __version__,  # noqa: E402
+from generic_video_downloader.core import (APP_NAME, GuiController, Settings, State, Track, __version__,  # noqa: E402
                             build_choices, human_eta, human_size)
 
 STATE_COLORS = {
@@ -102,7 +102,7 @@ class MainWindow(Gtk.ApplicationWindow):
     REFRESH_MS = 150
 
     def __init__(self, app: Optional[Gtk.Application], controller: GuiController):
-        super().__init__(application=app, title=f"{APP_NAME} — Téléchargeur YouTube")
+        super().__init__(application=app, title=f"{APP_NAME} — Téléchargeur vidéo")
         self.controller = controller
         self.interactive = True          # False dans les tests : pas de boîtes de dialogue
         self.last_message = ""
@@ -143,7 +143,7 @@ class MainWindow(Gtk.ApplicationWindow):
         root.append(top)
 
         # 1. Liens
-        links_frame = Gtk.Frame(label="1. Liens YouTube")
+        links_frame = Gtk.Frame(label="1. Liens vidéo")
         links_frame.set_hexpand(True)
         lv = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for side in ("top", "bottom", "start", "end"):
@@ -154,7 +154,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self.links = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         self.links.get_buffer().set_text(self.controller.links_text)
         self.links.get_buffer().connect("changed", lambda *_: self._update_link_count())
-        self.links.set_tooltip_text("Collez ici vos liens YouTube (un par ligne, ou n'importe quel texte "
+        self.links.set_tooltip_text("Collez ici vos liens vidéo — YouTube, Vimeo, ARTE, PeerTube… "
+                                    "(un par ligne, ou n'importe quel texte "
                                     "qui en contient : ils sont détectés automatiquement).")
         scroll.set_child(self.links)
         lv.append(scroll)
@@ -281,7 +282,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def _update_link_count(self) -> None:
         n = self.controller.count_links(self.links_text())
         self.link_count.set_markup(f"<b>{n}</b> vidéo{'s' if n > 1 else ''} détectée{'s' if n > 1 else ''}"
-                                   if n else "<i>aucun lien YouTube détecté</i>")
+                                   if n else "<i>aucun lien vidéo reconnu</i>")
 
     def _paste(self) -> None:
         clipboard = self.get_clipboard()
@@ -393,7 +394,7 @@ class MainWindow(Gtk.ApplicationWindow):
         try:
             self.refresh()
         except Exception as exc:  # noqa: BLE001 - la minuterie ne doit jamais s'arrêter en silence
-            print(f"[ytgrab-gtk] erreur de rafraîchissement : {exc}", file=sys.stderr)
+            print(f"[generic-video-downloader-gtk] erreur de rafraîchissement : {exc}", file=sys.stderr)
         return True
 
     def _on_finished(self, tracks: list[Track]) -> None:
@@ -430,7 +431,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
 
 def run_gtk(controller: GuiController) -> int:
-    app = Gtk.Application(application_id="io.github.ytgrab.Gtk", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app = Gtk.Application(application_id="io.github.generic_video_downloader.Gtk", flags=Gio.ApplicationFlags.NON_UNIQUE)
     holder: dict[str, MainWindow] = {}
 
     def on_activate(application: Gtk.Application) -> None:

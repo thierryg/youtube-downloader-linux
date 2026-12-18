@@ -8,10 +8,10 @@ from typing import Any, Optional
 
 import pytest
 
-import ytgrabber.core as ytgrab
+import generic_video_downloader.core as gvd
 from conftest import ffmpeg_generate, ffprobe, make_config, requires_ffmpeg
-from ytgrabber.core import (Archive, CancelledByUser, JobContext, JobManager, NonRetryableError, State, Step,
-                    Track, TrackPipeline, TrackStore, YtGrabError)
+from generic_video_downloader.core import (Archive, CancelledByUser, JobContext, JobManager, NonRetryableError, State, Step,
+                    Track, TrackPipeline, TrackStore, VideoDownloaderError)
 
 
 # ── Pipeline générique (étapes factices) ─────────────────────────────────────
@@ -20,7 +20,7 @@ class FlakyStep(Step):
     name = "flaky"
     retryable = True
 
-    def __init__(self, failures: int, exc: Exception = YtGrabError("boom")):
+    def __init__(self, failures: int, exc: Exception = VideoDownloaderError("boom")):
         self.failures, self.exc, self.calls, self.prepared = failures, exc, 0, 0
 
     def run(self, ctx: JobContext) -> None:
@@ -86,7 +86,7 @@ def test_unexpected_exception_never_escapes(tmp_path, cancel, bus) -> None:
 ])
 def test_selectors(tmp_path, cancel, bus, settings, video_sel, audio_sel) -> None:
     cfg = make_config(tmp_path, **settings)
-    step = ytgrab.DownloadStep(TrackStore([], bus), cfg, cancel, Archive(tmp_path), None, None)
+    step = gvd.DownloadStep(TrackStore([], bus), cfg, cancel, Archive(tmp_path), None, None)
     v, a = step._selectors()
     assert a == audio_sel
     if video_sel:
@@ -101,8 +101,8 @@ def test_plan_skips_when_everything_exists(tmp_path, cancel, bus) -> None:
         archive.record("vid", tmp_path / f"t.{ext}")
     cfg = make_config(tmp_path, mode="both")
     store = TrackStore([Track(1, "vid", "url")], bus)
-    step = ytgrab.PlanStep(store, cfg, cancel, archive, None, None)
-    with pytest.raises(ytgrab.SkipTrack):
+    step = gvd.PlanStep(store, cfg, cancel, archive, None, None)
+    with pytest.raises(gvd.SkipTrack):
         step.run(JobContext(1, "vid", "url", tmp_path))
 
 
@@ -112,14 +112,14 @@ def test_plan_only_missing_outputs(tmp_path, cancel, bus) -> None:
     archive.record("vid", tmp_path / "t.mp3")
     cfg = make_config(tmp_path, mode="both")
     ctx = JobContext(1, "vid", "url", tmp_path)
-    ytgrab.PlanStep(TrackStore([Track(1, "vid", "url")], bus), cfg, cancel, archive, None, None).run(ctx)
+    gvd.PlanStep(TrackStore([Track(1, "vid", "url")], bus), cfg, cancel, archive, None, None).run(ctx)
     assert ctx.targets == ["video"] and ctx.existing == [tmp_path / "t.mp3"]
 
 
 # ── Conversion réelle avec ffmpeg ────────────────────────────────────────────
 @pytest.fixture(scope="module")
 def media(tmp_path_factory) -> dict[str, Path]:
-    if not ytgrab.shutil.which("ffmpeg"):
+    if not gvd.shutil.which("ffmpeg"):
         pytest.skip("ffmpeg absent")
     d = tmp_path_factory.mktemp("media")
     return {
@@ -133,10 +133,10 @@ def media(tmp_path_factory) -> dict[str, Path]:
 
 
 @requires_ffmpeg
-@pytest.mark.parametrize("fmt", list(ytgrab.AUDIO_FORMATS))
+@pytest.mark.parametrize("fmt", list(gvd.AUDIO_FORMATS))
 def test_transcode_audio_every_format(tmp_path, cancel, media, fmt) -> None:
-    t = ytgrab.Transcoder(cancel)
-    af = ytgrab.AUDIO_FORMATS[fmt]
+    t = gvd.Transcoder(cancel)
+    af = gvd.AUDIO_FORMATS[fmt]
     dst = tmp_path / f"out.{af.ext}"
     progress: list[float] = []
     cover = media["cover"] if af.cover else None
@@ -154,10 +154,10 @@ def test_transcode_audio_every_format(tmp_path, cancel, media, fmt) -> None:
 
 
 @requires_ffmpeg
-@pytest.mark.parametrize("fmt", list(ytgrab.VIDEO_FORMATS))
+@pytest.mark.parametrize("fmt", list(gvd.VIDEO_FORMATS))
 def test_transcode_video_every_format(tmp_path, cancel, media, fmt) -> None:
-    t = ytgrab.Transcoder(cancel)
-    vf = ytgrab.VIDEO_FORMATS[fmt]
+    t = gvd.Transcoder(cancel)
+    vf = gvd.VIDEO_FORMATS[fmt]
     dst = tmp_path / f"out.{vf.ext}"
     t.run(t.video_cmd(media["video"], media["audio"], vf, {"title": "T"}), dst, 3.0, lambda f: None)
     probe = ffprobe(dst, "stream=codec_type")
@@ -168,10 +168,10 @@ def test_transcode_video_every_format(tmp_path, cancel, media, fmt) -> None:
 def test_transcode_failure_leaves_no_partial(tmp_path, cancel) -> None:
     bogus = tmp_path / "bogus.webm"
     bogus.write_bytes(b"not a media file")
-    t = ytgrab.Transcoder(cancel)
+    t = gvd.Transcoder(cancel)
     dst = tmp_path / "out.mp3"
-    with pytest.raises(ytgrab.ConversionError):
-        t.run(t.audio_cmd(bogus, ytgrab.AUDIO_FORMATS["mp3"], "128", {}, None), dst, None, lambda f: None)
+    with pytest.raises(gvd.ConversionError):
+        t.run(t.audio_cmd(bogus, gvd.AUDIO_FORMATS["mp3"], "128", {}, None), dst, None, lambda f: None)
     assert list(tmp_path.iterdir()) == [bogus]
 
 
@@ -214,7 +214,7 @@ class FakeDownloader:
 
 def _manager(tmp_path: Path, bus, fake: FakeDownloader, ids: list[str], **settings) -> JobManager:
     cfg = make_config(tmp_path, **settings)
-    store = TrackStore([Track(i, v, ytgrab.UrlParser.canonical(v)) for i, v in enumerate(ids, 1)], bus)
+    store = TrackStore([Track(i, v, gvd.UrlParser.canonical(v)) for i, v in enumerate(ids, 1)], bus)
     return JobManager(store, cfg, Archive(tmp_path), downloader_factory=fake)
 
 
@@ -239,13 +239,13 @@ def test_end_to_end_both_modes(tmp_path, bus, media) -> None:
         assert {p.suffix for p in t.outputs} == {".mp4", ".mp3"}
         assert all(p.exists() for p in t.outputs)
         assert t.outputs[0].name == f"Artiste - Morceau {t.video_id}.mp4"
-    assert not (tmp_path / ".ytgrab-tmp").exists()           # nettoyage
+    assert not (tmp_path / ".generic-video-downloader-tmp").exists()           # nettoyage
     # un seul téléchargement audio par vidéo, même en mode « les deux »
     assert sorted(fake.fetches).count(("AAAAAAAAAAA", "audio")) == 1
 
     # Relance : tout est sauté, rien n'est retéléchargé
     fake.fetches.clear()
-    m2 = _manager(tmp_path, ytgrab.EventBus(), fake, ids[:2], mode="both")
+    m2 = _manager(tmp_path, gvd.EventBus(), fake, ids[:2], mode="both")
     m2.start()
     _wait(m2)
     assert [t.state for t in m2.store.snapshot()] == [State.SKIPPED, State.SKIPPED]
@@ -270,5 +270,5 @@ def test_end_to_end_cancellation(tmp_path, bus, media) -> None:
 @pytest.mark.network
 def test_real_youtube_resolve(cancel) -> None:
     pytest.importorskip("yt_dlp")
-    info: dict[str, Any] = ytgrab.Downloader(cancel).resolve("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+    info: dict[str, Any] = gvd.Downloader(cancel).resolve("https://www.youtube.com/watch?v=jNQXAC9IVRw")
     assert info["id"] == "jNQXAC9IVRw" and info.get("title")

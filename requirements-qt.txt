@@ -1,4 +1,4 @@
-# Interface graphique Qt (ytgrab-qt.py)
+# Interface graphique Qt (generic-video-downloader-qt.py)
 # PySide6-Essentials suffit (QtCore, QtGui, QtWidgets) et pèse moitié moins que PySide6.
 # Sous X11, Qt ≥ 6.5 nécessite aussi la bibliothèque système libxcb-cursor0.
 PySide6-Essentials>=6.5

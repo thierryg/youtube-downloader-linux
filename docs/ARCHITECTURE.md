@@ -1,10 +1,10 @@
-# Architecture de ytgrab
+# Architecture de generic-video-downloader
 
 ## Vue d'ensemble
 
 ```mermaid
 flowchart TD
-    L1[ytgrab.py] & L2[ytgrab-ncurses.py] & L3[ytgrab-qt.py] & L4[ytgrab-gtk.py] -->|liens symboliques| LA[ytgrab_launcher.py]
+    L1[generic-video-downloader.py] & L2[generic-video-downloader-ncurses.py] & L3[generic-video-downloader-qt.py] & L4[generic-video-downloader-gtk.py] -->|liens symboliques| LA[generic_video_downloader_launcher.py]
     LA --> CLI[parse_args + backend_from_program argv0]
     CLI --> APP[Application · Facade]
     APP --> DEP[DependencyManager · relance éventuelle dans .venv / .venv-system]
@@ -26,16 +26,16 @@ flowchart TD
 
 ## Choix de l'interface par le nom d'appel
 
-`ytgrab_launcher.py` est l'unique exécutable ; `install.sh` crée des liens symboliques vers
+`generic_video_downloader_launcher.py` est l'unique exécutable ; `install.sh` crée des liens symboliques vers
 lui. `backend_from_program(sys.argv[0])` retire l'extension `.py` et consulte `PROGRAM_BACKENDS` :
 
 | Nom d'appel | Interface | Remarque |
 |---|---|---|
-| `ytgrab`, `ytgrab_launcher` | `auto` | ncurses si stdin/stdout sont des terminaux, sinon texte |
-| `ytgrab-ncurses`, `ytgrab-curses`, `ytgrab-tui` | `curses` | |
-| `ytgrab-plain`, `ytgrab-text` | `plain` | |
-| `ytgrab-qt` | `qt` | repli sur `auto` sans `DISPLAY` / `WAYLAND_DISPLAY` |
-| `ytgrab-gtk` | `gtk` | idem |
+| `generic-video-downloader`, `generic_video_downloader_launcher` | `auto` | ncurses si stdin/stdout sont des terminaux, sinon texte |
+| `generic-video-downloader-ncurses`, `generic-video-downloader-curses`, `generic-video-downloader-tui` | `curses` | |
+| `generic-video-downloader-plain`, `generic-video-downloader-text` | `plain` | |
+| `generic-video-downloader-qt` | `qt` | repli sur `auto` sans `DISPLAY` / `WAYLAND_DISPLAY` |
+| `generic-video-downloader-gtk` | `gtk` | idem |
 
 `--ui` est prioritaire. Le lanceur ajoute à `sys.path` le dossier **résolu** (liens suivis),
 tandis que les relances (`os.execv`) réutilisent `argv[0]` **non résolu** : le nom du lien,
@@ -46,7 +46,7 @@ et donc l'interface, survit au passage dans un venv.
 ```
 python3 du PATH ──(yt-dlp absent, PEP 668)──────────────────────────► .venv/          (pip)
       │
-      └──(ytgrab-gtk : gi absent ; ytgrab-qt : PySide6 ne se charge pas)──► .venv-system/   (/usr/bin/python3
+      └──(generic-video-downloader-gtk : gi absent ; generic-video-downloader-qt : PySide6 ne se charge pas)──► .venv-system/   (/usr/bin/python3
                                                                                 --system-site-packages)
 ```
 
@@ -56,9 +56,9 @@ python3 du PATH ──(yt-dlp absent, PEP 668)───────────�
   de `~/.local`).
 * Bascule rapide : pour une interface graphique, si `.venv-system` existe et convient, on y
   va directement (une seule relance). Le test « Qt se charge » (~1,5 s) est transmis à la relance
-  via `YTGRAB_VERIFIED` pour ne pas être refait. Lancement mesuré : ncurses ≈ 0,6 s,
+  via `GVD_VERIFIED` pour ne pas être refait. Lancement mesuré : ncurses ≈ 0,6 s,
   GTK ≈ 1 s, Qt ≈ 2,5 s.
-* Garde-fou : au-delà de 3 relances (`YTGRAB_REEXEC`), arrêt avec un message clair.
+* Garde-fou : au-delà de 3 relances (`GVD_REEXEC`), arrêt avec un message clair.
 
 ## Interfaces graphiques (MVC)
 
@@ -116,6 +116,25 @@ d'annulation, le `.part` est supprimé.
 | MKV | `bv*[height<=H]` | `ba` | toujours (copie intégrale) |
 | M4A / Opus | — | `ba[ext=m4a]` / `ba[acodec=opus]` | codec source identique |
 
+## Sites et liens
+
+`UrlParser.extract(texte)` renvoie des `Link(key, url, site)` dans l'ordre d'apparition, sans doublons :
+
+* **YouTube** : `key` = identifiant natif à 11 caractères, `url` = forme canonique `watch?v=`
+  (les archives des versions précédentes restent valides).
+* **Autres sites** : le domaine (sous-domaines compris) doit figurer dans `SITES`, ou le chemin
+  correspondre à `PATH_RULES` (PeerTube `/w/…`, `/videos/watch/<uuid>` ; IPFS `/ipfs/<cid>`) sur
+  n'importe quel domaine, ou le domaine avoir été ajouté par `--allow-domain`
+  (`UrlParser.allow_domains`). L'URL est nettoyée (fragment, `utm_*`, `fbclid`…) et
+  `key` = `<site>-<12 premiers caractères du SHA-1 de l'URL nettoyée>` : stable, sans caractère
+  spécial, utilisable comme nom de dossier temporaire et comme clé d'archive.
+* Les pages d'accueil, chaînes et playlists sont ignorées (le pipeline traite des vidéos).
+
+Ajouter un site : une entrée `("clé", "Nom", "domaine.tld autre.tld")` dans la bonne catégorie
+de `SITES`, plus une URL d'exemple dans `SITE_URLS` (`tests/test_sites.py` vérifie que chaque
+site est couvert). yt-dlp fait le reste. Les erreurs DRM, géoblocage et authentification sont
+classées `NonRetryableError` (`Downloader.NON_RETRYABLE`).
+
 ## Ajouter un format
 
 ```python
@@ -133,6 +152,6 @@ Ajoutez un cas dans `tests/test_pipeline.py::test_transcode_audio_every_format`
 
 * **Terminal** : sous-classer `View` (méthode `run(manager) -> Summary`), s'abonner à `EventBus`
   ou lire `TrackStore.snapshot()`, puis l'enregistrer dans `create_view()`.
-* **Graphique** : écrire `ytgrabber/ui_<nom>.py` avec une fonction `run_<nom>(controller) -> int`
+* **Graphique** : écrire `generic_video_downloader/ui_<nom>.py` avec une fonction `run_<nom>(controller) -> int`
   qui pilote un `GuiController`, l'ajouter dans `Application._run_gui`, dans `PROGRAM_BACKENDS`,
   `UI_CHOICES`, dans `DependencyManager.all` (ses dépendances) et dans la liste `LINKS` de `install.sh`.

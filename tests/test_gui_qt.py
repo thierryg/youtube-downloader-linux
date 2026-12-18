@@ -12,10 +12,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-import ytgrabber.core as ytgrab  # noqa: E402
+import generic_video_downloader.core as gvd  # noqa: E402
 from conftest import requires_ffmpeg  # noqa: E402
 from test_pipeline import FakeDownloader, media  # noqa: E402,F401
-from ytgrabber.ui_qt import MainWindow  # noqa: E402
+from generic_video_downloader.ui_qt import MainWindow  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -24,7 +24,7 @@ def qapp() -> QApplication:
 
 
 def _window(tmp_path: Path, links: str = "", **kw) -> MainWindow:
-    c = ytgrab.GuiController(ytgrab.Settings(output_dir=tmp_path), links, **kw)
+    c = gvd.GuiController(gvd.Settings(output_dir=tmp_path), links, **kw)
     w = MainWindow(c)
     w.interactive = False
     return w
@@ -42,7 +42,7 @@ def test_window_builds_with_prefilled_links(qapp, tmp_path) -> None:
     w = _window(tmp_path, "https://youtu.be/AAAAAAAAAAA\nhttps://youtu.be/BBBBBBBBBBB")
     assert "2" in w.link_count.text()
     assert w.start_btn.isEnabled() and not w.cancel_btn.isEnabled()
-    assert set(w.combos) == {ch.key for ch in ytgrab.build_choices()}
+    assert set(w.combos) == {ch.key for ch in gvd.build_choices()}
     assert w.dir_edit.text() == str(tmp_path)
     w.close()
 
@@ -91,7 +91,7 @@ def test_full_download_updates_table(qapp, tmp_path, media) -> None:  # noqa: F8
     assert w.global_bar.value() == 1000
     assert w.last_message.startswith("2 réussie(s)")
     assert len(list(tmp_path.glob("*.mp3"))) == 2 and len(list(tmp_path.glob("*.mp4"))) == 2
-    shot = os.environ.get("YTGRAB_SCREENSHOT_DIR")
+    shot = os.environ.get("GVD_SCREENSHOT_DIR")
     if shot:
         w.resize(1180, 640)
         w.grab().save(str(Path(shot) / "qt.png"))
@@ -103,9 +103,9 @@ def test_cancel_from_window(qapp, tmp_path, media) -> None:  # noqa: F811
     w = _window(tmp_path, downloader_factory=FakeDownloader(media, delay=0.3))
     w.links.setPlainText(" ".join(f"https://youtu.be/{c * 11}" for c in "CDEFG"))
     w.start()
-    _pump(qapp, lambda: any(t.state is ytgrab.State.DOWNLOADING for t in w.controller.snapshot()))
+    _pump(qapp, lambda: any(t.state is gvd.State.DOWNLOADING for t in w.controller.snapshot()))
     w.cancel()
     _pump(qapp, lambda: w.start_btn.isEnabled())
     assert "annulé" in w.last_message
-    assert any(t.state is ytgrab.State.CANCELLED for t in w.controller.snapshot())
+    assert any(t.state is gvd.State.CANCELLED for t in w.controller.snapshot())
     w.close()

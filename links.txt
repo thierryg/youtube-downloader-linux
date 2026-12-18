@@ -1,5 +1,6 @@
-# Liens YouTube à télécharger (une URL par ligne, ou du texte libre :
-# ytgrab extrait et dédoublonne automatiquement les liens qu'il trouve).
+# Liens vidéo à télécharger — YouTube, Vimeo, ARTE, PeerTube… (liste : --sites) —
+# une URL par ligne, ou du texte libre :
+# generic-video-downloader extrait et dédoublonne automatiquement les liens qu'il trouve).
 # Les lignes commençant par # sont des commentaires.
 https://www.youtube.com/watch?v=ZbZSe6N_BXs
 https://youtube.com/shorts/FUTN0c8M4Lg?is=PoUaygURhK_DRFNM

@@ -9,5 +9,6 @@ telechargements/
 mp3/
 *.part
 *.log
-.ytgrab-tmp/
+.generic-video-downloader-tmp/
+.generic-video-downloader-archive.json
 .ytgrab-archive.json

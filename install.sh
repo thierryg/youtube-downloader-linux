@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-#  install.sh — installation de ytgrab (téléchargeur YouTube audio / vidéo)
+#  install.sh — installation de generic-video-downloader
+#  (téléchargeur audio / vidéo : YouTube, Vimeo, PeerTube, ARTE, replays TV…)
 #
 #  1. vérifie Python ≥ 3.9
 #  2. crée les liens symboliques du projet :
-#       ytgrab.py  ytgrab-ncurses.py  ytgrab-qt.py  ytgrab-gtk.py  →  ytgrab_launcher.py
+#       generic-video-downloader.py  generic-video-downloader-ncurses.py
+#       generic-video-downloader-qt.py  generic-video-downloader-gtk.py
+#         →  generic_video_downloader_launcher.py
 #     (le nom d'appel choisit l'interface)
 #  3. installe les dépendances de chaque interface demandée en déléguant à
-#     « ytgrab-<ui>.py --check-deps » (yt-dlp, ffmpeg, PySide6, GTK…)
-#  4. crée les commandes ytgrab, ytgrab-ncurses, ytgrab-qt, ytgrab-gtk dans <prefix>/bin
+#     « generic-video-downloader-<ui>.py --check-deps » (yt-dlp, ffmpeg, PySide6, GTK…)
+#  4. crée les commandes generic-video-downloader, generic-video-downloader-ncurses,
+#     generic-video-downloader-qt, generic-video-downloader-gtk dans <prefix>/bin
 #  5. ajoute des raccourcis au menu des applications pour Qt et GTK
 #
 #  ./install.sh --help pour les options.
@@ -17,14 +21,14 @@ set -Eeuo pipefail
 
 PROJECT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
 readonly PROJECT_DIR
-readonly LAUNCHER="ytgrab_launcher.py"
-readonly LINKS=(ytgrab ytgrab-ncurses ytgrab-qt ytgrab-gtk)
-readonly DESKTOP_IDS=(ytgrab-qt ytgrab-gtk)
+readonly LAUNCHER="generic_video_downloader_launcher.py"
+readonly LINKS=(generic-video-downloader generic-video-downloader-ncurses generic-video-downloader-qt generic-video-downloader-gtk)
+readonly DESKTOP_IDS=(generic-video-downloader-qt generic-video-downloader-gtk)
 
 PREFIX="${HOME}/.local"
 DATA_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}"
 BACKENDS=()
-ASSUME_YES=0   # transmis à ytgrab (--yes)
+ASSUME_YES=0   # transmis à generic-video-downloader (--yes)
 DO_BIN=1
 DO_DESKTOP=1
 DO_DEPS=1
@@ -56,7 +60,7 @@ Interfaces (cumulables, défaut : ncurses) :
   --all                les trois
 
 Options :
-  --prefix DIR         où créer bin/ytgrab* (défaut : ~/.local)
+  --prefix DIR         où créer bin/generic-video-downloader* (défaut : ~/.local)
   --no-bin             ne pas créer les commandes dans <prefix>/bin
   --no-desktop         ne pas créer les raccourcis du menu des applications
   --no-deps            ne pas vérifier/installer les dépendances
@@ -114,7 +118,7 @@ uninstall() {
     done
     for name in "${DESKTOP_IDS[@]}"; do
         f="${APP_DIR}/${name}.desktop"
-        if [[ -f "$f" ]] && grep -q "^X-Ytgrab=1" "$f"; then
+        if [[ -f "$f" ]] && grep -q "^X-Generic-Video-Downloader=1" "$f"; then
             rm -f -- "$f" && ok "supprimé : $f"
         fi
     done
@@ -160,7 +164,7 @@ install_deps() {
     ((ASSUME_YES)) && yes_flag=(--yes)
     for ui in "${BACKENDS[@]}"; do
         info "Interface ${C_BOLD}${ui}${C_RESET} : vérification des dépendances…"
-        if "${PROJECT_DIR}/ytgrab-${ui}.py" --check-deps "${yes_flag[@]}"; then
+        if "${PROJECT_DIR}/generic-video-downloader-${ui}.py" --check-deps "${yes_flag[@]}"; then
             ok "interface ${ui} prête"
         else
             local rc=$?
@@ -183,7 +187,7 @@ make_bin_links() {
             warn "${f} existe et n'est pas un lien symbolique : ignoré"
             continue
         fi
-        # On pointe vers le lien du projet (ytgrab-qt.py…) : le nom reste reconnu,
+        # On pointe vers le lien du projet (generic-video-downloader-qt.py…) : le nom reste reconnu,
         # et le lanceur retrouve le projet en résolvant les liens.
         ln -sfn -- "${PROJECT_DIR}/${name}.py" "$f"
         ok "${name} → ${PROJECT_DIR}/${name}.py"
@@ -207,16 +211,16 @@ write_desktop() {   # write_desktop <id> <nom> <commentaire>
 Type=Application
 Version=1.0
 Name=${name}
-GenericName=Téléchargeur YouTube
+GenericName=Téléchargeur vidéo
 Comment=${comment}
-Exec="${exec_path}" -o "${download_dir}/ytgrab"
+Exec="${exec_path}" -o "${download_dir}/generic-video-downloader"
 Path=${HOME}
 Icon=folder-download
 Terminal=false
 Categories=AudioVideo;Audio;Video;Network;
-Keywords=youtube;mp3;audio;video;download;télécharger;
+Keywords=youtube;vimeo;dailymotion;peertube;replay;mp3;audio;video;download;télécharger;
 StartupNotify=true
-X-Ytgrab=1
+X-Generic-Video-Downloader=1
 EOF
     ok "${APP_DIR}/${id}.desktop"
 }
@@ -230,8 +234,8 @@ make_desktop() {
     for ui in "${BACKENDS[@]}"; do
         [[ " ${INSTALLED_FAILED[*]:-} " == *" ${ui} "* ]] && continue
         case "$ui" in
-            qt)  write_desktop ytgrab-qt  "ytgrab (Qt)"  "Télécharger l'audio ou la vidéo de liens YouTube" ;;
-            gtk) write_desktop ytgrab-gtk "ytgrab (GTK)" "Télécharger l'audio ou la vidéo de liens YouTube" ;;
+            qt)  write_desktop generic-video-downloader-qt  "generic-video-downloader (Qt)"  "Télécharger l'audio ou la vidéo de YouTube, Vimeo, ARTE, PeerTube, replays TV…" ;;
+            gtk) write_desktop generic-video-downloader-gtk "generic-video-downloader (GTK)" "Télécharger l'audio ou la vidéo de YouTube, Vimeo, ARTE, PeerTube, replays TV…" ;;
         esac
     done
     command -v update-desktop-database >/dev/null && update-desktop-database "$APP_DIR" 2>/dev/null || true
@@ -242,17 +246,17 @@ summary() {
     local ui cmd
     for ui in "${BACKENDS[@]}"; do
         [[ " ${INSTALLED_FAILED[*]:-} " == *" ${ui} "* ]] && continue
-        if ((DO_BIN)); then cmd="ytgrab-${ui}"; else cmd="${PROJECT_DIR}/ytgrab-${ui}.py"; fi
+        if ((DO_BIN)); then cmd="generic-video-downloader-${ui}"; else cmd="${PROJECT_DIR}/generic-video-downloader-${ui}.py"; fi
         printf '  %s%-16s%s %s\n' "$C_GREEN$C_BOLD" "$ui" "$C_RESET" "$cmd"
     done
-    if ((DO_BIN)); then cmd="ytgrab"; else cmd="${PROJECT_DIR}/ytgrab.py"; fi
+    if ((DO_BIN)); then cmd="generic-video-downloader"; else cmd="${PROJECT_DIR}/generic-video-downloader.py"; fi
     printf '\n  %s%-17s%s %s  (interface par défaut : ncurses dans un terminal)\n' "$C_BOLD" "défaut" "$C_RESET" "$cmd"
     printf '  %sDésinstaller : %s/install.sh --uninstall [--purge]%s\n' "$C_GREY" "$PROJECT_DIR" "$C_RESET"
 }
 
 main() {
     printf '%s════════════════════════════════════════════════════════════%s\n' "$C_MAGENTA" "$C_RESET"
-    printf '%s  ♫  Installation de ytgrab%s   (%s)\n' "$C_MAGENTA$C_BOLD" "$C_RESET" "$PROJECT_DIR"
+    printf '%s  ♫  Installation de generic-video-downloader%s   (%s)\n' "$C_MAGENTA$C_BOLD" "$C_RESET" "$PROJECT_DIR"
     printf '%s════════════════════════════════════════════════════════════%s\n' "$C_MAGENTA" "$C_RESET"
     if ((UNINSTALL)); then uninstall; exit 0; fi
     INSTALLED_FAILED=()

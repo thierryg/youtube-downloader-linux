@@ -1,4 +1,5 @@
-# Dépendances Python de ytgrab
+# Dépendances Python de generic-video-downloader
 # (ffmpeg/ffprobe sont des binaires système : sudo apt install ffmpeg)
 # L'extra [default] apporte yt-dlp-ejs (déchiffrement YouTube), certifi, brotli, websockets…
-yt-dlp[default]>=2025.11.12
+# L'extra [curl-cffi] imite un navigateur : indispensable pour Dailymotion, Vimeo et d'autres sites.
+yt-dlp[default,curl-cffi]>=2025.11.12

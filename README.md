@@ -1,25 +1,28 @@
-# ytgrab — Téléchargeur YouTube pour Linux (audio et/ou vidéo)
+# generic-video-downloader — Téléchargeur vidéo pour Linux (audio et/ou vidéo)
 
-`ytgrab` récupère des vidéos YouTube **en audio, en vidéo ou les deux**, dans le
-format de votre choix. Il a **trois interfaces**, toutes simples à utiliser :
+`generic-video-downloader` récupère des vidéos **en audio, en vidéo ou les deux**, dans le
+format de votre choix, depuis **YouTube et 65 autres sites** : plateformes vidéo (Dailymotion,
+Vimeo, PeerTube, Odysee, Rumble, Twitch…), replays TV (ARTE, France.tv, France 24, Public Sénat,
+LCP, BBC, DW, PBS…), médias et archives (INA, Internet Archive, Canal-U…). Voir
+[Sites pris en charge](#sites-pris-en-charge). Il a **trois interfaces**, toutes simples à utiliser :
 
 | Commande | Interface |
 |---|---|
-| `ytgrab` / `ytgrab.py` | **ncurses** dans un terminal (par défaut), texte colorisé hors terminal |
-| `ytgrab-ncurses` / `ytgrab-ncurses.py` | ncurses |
-| `ytgrab-qt` / `ytgrab-qt.py` | fenêtre **Qt** (PySide6) |
-| `ytgrab-gtk` / `ytgrab-gtk.py` | fenêtre **GTK 4** (PyGObject) |
+| `generic-video-downloader` / `generic-video-downloader.py` | **ncurses** dans un terminal (par défaut), texte colorisé hors terminal |
+| `generic-video-downloader-ncurses` / `generic-video-downloader-ncurses.py` | ncurses |
+| `generic-video-downloader-qt` / `generic-video-downloader-qt.py` | fenêtre **Qt** (PySide6) |
+| `generic-video-downloader-gtk` / `generic-video-downloader-gtk.py` | fenêtre **GTK 4** (PyGObject) |
 
-Ces commandes sont des **liens symboliques vers le même programme** (`ytgrab_launcher.py`).
+Ces commandes sont des **liens symboliques vers le même programme** (`generic_video_downloader_launcher.py`).
 Au démarrage, le programme lit le nom sous lequel il a été appelé (`argv[0]`) et choisit
 l'interface correspondante. L'option `--ui ncurses|qt|gtk|plain` reste prioritaire.
 
 ### Terminal (ncurses)
 
 ```
- ♫ ytgrab — Nouveau téléchargement
+ ♫ generic-video-downloader — Nouveau téléchargement
 
-   17 vidéos YouTube trouvées.
+   17 vidéos trouvées.
    Choisissez ce que vous voulez récupérer :
 
    › Je veux          ◀ Audio seulement (musique) ▶
@@ -56,7 +59,7 @@ Une seule fenêtre, à lire de haut en bas : **1.** collez vos liens (bouton *Co
 mêmes jauges que la version terminal. Double-cliquer sur une ligne terminée ouvre le fichier,
 *Ouvrir le dossier* ouvre le gestionnaire de fichiers.
 
-| Qt (`ytgrab-qt`) | GTK 4 (`ytgrab-gtk`) |
+| Qt (`generic-video-downloader-qt`) | GTK 4 (`generic-video-downloader-gtk`) |
 |---|---|
 | ![Fenêtre Qt](docs/images/qt.png) | ![Fenêtre GTK](docs/images/gtk.png) |
 
@@ -70,9 +73,10 @@ mêmes jauges que la version terminal. Double-cliquer sur une ligne terminée ou
 | **Formats vidéo** | MP4 (H.264, lisible partout), MKV (tout codec), WebM (VP9/AV1) |
 | **Qualité vidéo** | maximale, 2160p, 1440p, 1080p, 720p, 480p, 360p |
 | **Tags** | titre, artiste (déduit de « Artiste - Titre »), date, URL source |
-| **Pochette** | miniature YouTube intégrée en MP3, M4A et FLAC |
+| **Sites** | YouTube + 65 sites, toute instance PeerTube, passerelles IPFS, domaines ajoutés (`--allow-domain`) |
+| **Pochette** | miniature de la vidéo intégrée en MP3, M4A et FLAC |
 | **Robustesse** | nouvelles tentatives avec backoff et URL rafraîchies, écriture atomique, reprise, aucun ffmpeg orphelin même après `kill -9` |
-| **Pas de doublons** | URLs dédoublonnées (watch, youtu.be, shorts, playlist…), archive des fichiers déjà faits |
+| **Pas de doublons** | URLs dédoublonnées (watch, youtu.be, shorts, playlist, paramètres `utm_*`…), archive des fichiers déjà faits |
 | **Interfaces** | ncurses (défaut), Qt, GTK 4, texte colorisé (`--ui plain`) pour scripts et CI |
 
 Le flux audio n'est téléchargé **qu'une fois**, même en mode « vidéo + audio ». Quand le
@@ -94,14 +98,14 @@ cd youtube-grabber
 `install.sh` :
 
 1. vérifie Python ≥ 3.9 ;
-2. **crée les liens symboliques** `ytgrab.py`, `ytgrab-ncurses.py`, `ytgrab-qt.py`,
-   `ytgrab-gtk.py` → `ytgrab_launcher.py` (liens relatifs : le dossier reste déplaçable) ;
+2. **crée les liens symboliques** `generic-video-downloader.py`, `generic-video-downloader-ncurses.py`, `generic-video-downloader-qt.py`,
+   `generic-video-downloader-gtk.py` → `generic_video_downloader_launcher.py` (liens relatifs : le dossier reste déplaçable) ;
 3. installe les dépendances de chaque interface demandée, en appelant
-   `ytgrab-<interface>.py --check-deps` : la logique d'installation n'existe qu'à un endroit ;
-4. crée les commandes `ytgrab`, `ytgrab-ncurses`, `ytgrab-qt`, `ytgrab-gtk` dans `~/.local/bin`
+   `generic-video-downloader-<interface>.py --check-deps` : la logique d'installation n'existe qu'à un endroit ;
+4. crée les commandes `generic-video-downloader`, `generic-video-downloader-ncurses`, `generic-video-downloader-qt`, `generic-video-downloader-gtk` dans `~/.local/bin`
    (`--prefix` pour changer, `--no-bin` pour s'en passer) ;
-5. ajoute **ytgrab (Qt)** et **ytgrab (GTK)** au menu des applications ; les fichiers vont dans
-   votre dossier de téléchargement (`xdg-user-dir DOWNLOAD`)/ytgrab (`--no-desktop` pour s'en passer).
+5. ajoute **generic-video-downloader (Qt)** et **generic-video-downloader (GTK)** au menu des applications ; les fichiers vont dans
+   votre dossier de téléchargement (`xdg-user-dir DOWNLOAD`)/generic-video-downloader (`--no-desktop` pour s'en passer).
 
 Désinstaller : `./install.sh --uninstall` (ajouter `--purge` pour supprimer aussi les
 environnements virtuels). Vos fichiers téléchargés ne sont jamais touchés.
@@ -110,7 +114,7 @@ environnements virtuels). Vos fichiers téléchargés ne sont jamais touchés.
 
 | Dépendance | Interface | Si elle est absente |
 |---|---|---|
-| `yt-dlp` | toutes | `pip install -r requirements.txt` ; si le Python système le refuse (PEP 668), création d'un venv `.venv/` puis relance automatique dedans |
+| `yt-dlp`, `curl_cffi` | toutes | `pip install -r requirements.txt` ; si le Python système le refuse (PEP 668), création d'un venv `.venv/` puis relance automatique dedans |
 | `ffmpeg` / `ffprobe` | toutes | installation proposée via `apt-get`, `dnf`, `pacman`, `zypper` ou `brew` (avec `sudo`) |
 | `deno` / `node` / `bun` | toutes | optionnel, recommandé : simple avertissement |
 | `PySide6-Essentials` | Qt | `pip install -r requirements-qt.txt` ; le **chargement réel** de Qt est testé (bibliothèques natives comprises) |
@@ -119,7 +123,7 @@ environnements virtuels). Vos fichiers téléchargés ne sont jamais touchés.
 
 **Environnement `.venv-system`.** Certains Python (linuxbrew, pyenv, conda…) ne voient pas
 les bibliothèques du système : PyGObject y est introuvable, et PySide6 s'installe mais ne trouve
-pas `libGL.so.1`. Dans ce cas, `ytgrab-gtk` et `ytgrab-qt` créent un environnement `.venv-system`
+pas `libGL.so.1`. Dans ce cas, `generic-video-downloader-gtk` et `generic-video-downloader-qt` créent un environnement `.venv-system`
 basé sur `/usr/bin/python3` (avec accès aux paquets système), y installent ce qu'il faut, et
 s'y relancent automatiquement. Les lancements suivants y vont directement.
 
@@ -130,25 +134,26 @@ Installation manuelle équivalente (ncurses) :
 ```bash
 sudo apt install ffmpeg            # ou dnf / pacman / zypper
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python ytgrab_launcher.py
+.venv/bin/python generic_video_downloader_launcher.py
 ```
 
 ## Utilisation
 
-Les exemples utilisent `ytgrab`, mais toutes les commandes acceptent les mêmes options.
+Les exemples utilisent `generic-video-downloader`, mais toutes les commandes acceptent les mêmes options.
 Les fenêtres Qt/GTK reprennent les liens et réglages passés en ligne de commande comme
 valeurs de départ.
 
 ### 1. Donner les liens
 
 Par ordre de priorité :
-* des URLs en arguments : `ytgrab https://youtu.be/XXXX https://…`
-* un ou plusieurs fichiers : `ytgrab -f liens.txt -f autres.txt`
+* des URLs en arguments : `generic-video-downloader https://youtu.be/XXXX https://…`
+* un ou plusieurs fichiers : `generic-video-downloader -f liens.txt -f autres.txt`
 * à défaut, `links.txt` dans le dossier courant ou à côté du script
-* ou l'entrée standard : `cat liens.txt | ytgrab --ui plain -m audio`
+* ou l'entrée standard : `cat liens.txt | generic-video-downloader --ui plain -m audio`
 
 Le fichier peut contenir **n'importe quel texte**, par exemple une conversation WhatsApp
-copiée telle quelle : les liens YouTube sont extraits et les doublons supprimés.
+copiée telle quelle : les liens des sites pris en charge sont extraits, les autres ignorés
+(et signalés dans le journal), les doublons supprimés.
 
 ### 2. Choisir quoi télécharger
 
@@ -156,10 +161,10 @@ Sans option de format, **l'assistant s'ouvre** (voir capture ci-dessus).
 Vous pouvez aussi tout passer en ligne de commande, l'assistant est alors sauté :
 
 ```bash
-ytgrab -m audio -a mp3 -b 320                  # tout en MP3 320 kb/s
-ytgrab -m video -v mp4 -q 720                  # vidéos MP4 en 720p
-ytgrab -m both  -v mkv -q best -a flac         # MKV qualité max + FLAC
-ytgrab -m audio -a opus -o ~/Musique -j 6      # Opus, 6 en parallèle
+generic-video-downloader -m audio -a mp3 -b 320                  # tout en MP3 320 kb/s
+generic-video-downloader -m video -v mp4 -q 720                  # vidéos MP4 en 720p
+generic-video-downloader -m both  -v mkv -q best -a flac         # MKV qualité max + FLAC
+generic-video-downloader -m audio -a opus -o ~/Musique -j 6      # Opus, 6 en parallèle
 ```
 
 ### 3. Pendant le téléchargement (ncurses)
@@ -179,9 +184,11 @@ Dans les fenêtres Qt/GTK : bouton *Annuler*, `Ctrl+Entrée` pour démarrer et `
 
 ```
 source :
-  urls                      URLs YouTube (ou texte contenant des URLs)
+  urls                      URLs vidéo (ou texte contenant des URLs)
   -f, --file FICHIER        fichier de liens (répétable, défaut : links.txt)
   --limit N                 ne traiter que les N premières vidéos
+  --sites                   lister les sites pris en charge puis quitter
+  --allow-domain DOMAINE    autoriser aussi ce domaine (répétable)
 sortie :
   -m, --mode                audio | video | both                 (défaut : audio)
   -a, --audio-format        mp3 | m4a | opus | ogg | flac | wav  (défaut : mp3)
@@ -198,7 +205,7 @@ exécution :
   --wizard / --no-wizard    forcer / interdire l'assistant
   -y, --yes                 répondre oui aux questions d'installation
   --check-deps              vérifier/installer les dépendances puis quitter
-  --log FICHIER             journal (défaut : <sortie>/ytgrab.log)
+  --log FICHIER             journal (défaut : <sortie>/generic-video-downloader.log)
   --verbose                 journal détaillé sur stderr (mode plain)
   --no-color                désactiver les couleurs (ou variable NO_COLOR)
 ```
@@ -213,41 +220,71 @@ exécution :
 | 3 | erreur d'usage (aucune URL, fichier illisible…) |
 | 130 | annulé par l'utilisateur |
 
+## Sites pris en charge
+
+`generic-video-downloader --sites` affiche la liste à jour. En résumé :
+
+| Catégorie | Sites |
+|---|---|
+| Généralistes | YouTube, Dailymotion, Vimeo, Rumble, Odysee, Twitch, Kick, Facebook Watch, TikTok, Instagram Reels, X (Twitter) |
+| Alternatives et indépendantes | BitChute, Brighteon, Free Speech TV, Internet Archive, Thinkific |
+| Décentralisées et open source | PeerTube (**toute instance**), Owncast (démo), GNU MediaGoblin, Funkwhale, Livepeer, IPFS (**toute passerelle**) |
+| Documentaires et éducatif | ARTE, TED, Curiosity Stream, Nebula, France.tv |
+| Replay TV France | France 24, TF1+, M6+, LCP, Public Sénat, LCI, BFMTV, CNEWS, TV5MONDE, RTBF Auvio |
+| Chaînes internationales | BBC / BBC iPlayer, Deutsche Welle, RTÉ Player, PBS, CBC Gem, Al Jazeera, Euronews, NHK World, TRT World, CGTN, ABC News, CBS News, NBC News |
+| Documentaires, enquêtes et reportages | Ushuaïa TV, National Geographic, Discovery, History, Science & Vie, Le Monde, Brut, Konbini, Mediapart, Blast, Thinkerview, Élucid |
+| Archives et plateformes publiques | INA, CNC, Open Culture, Canal-U |
+
+* **Logiciels auto-hébergés** (Owncast, MediaGoblin, Funkwhale, PeerTube sur une adresse
+  inhabituelle) : `generic-video-downloader --allow-domain tv.exemple.org https://tv.exemple.org/…`.
+* Une page d'accueil, une chaîne ou une playlist n'est pas une vidéo : le lien est ignoré.
+* Le téléchargement passe par **yt-dlp** : extracteur dédié pour la plupart des sites,
+  extracteur générique (lecteur intégré à la page) pour les autres. Si un site change, mettre
+  yt-dlp à jour suffit en général.
+* **Limites** : les contenus protégés par **DRM** (souvent TF1+, M6+, BBC iPlayer, CBC Gem,
+  Curiosity Stream…) et les replays **géobloqués** hors de leur pays échouent sans nouvelle
+  tentative ; les contenus réservés aux abonnés (Nebula, Mediapart, Thinkific…) demandent un compte.
+  NewPipe, cité dans certaines listes, est une application Android et non un site.
+
 ## Fichiers produits
 
 ```
 telechargements/
 ├── Pharrell Williams - Happy (Official Video).mp3
 ├── Tom Rosenthal Go Solo (Lyric Video).mp4
-├── .ytgrab-archive.json   # vidéos déjà faites → relancer ne retélécharge rien
-├── .ytgrab-tmp/           # fichiers temporaires (supprimés en cas de succès)
-└── ytgrab.log             # journal détaillé (sorties yt-dlp et ffmpeg)
+├── .generic-video-downloader-archive.json   # vidéos déjà faites → relancer ne retélécharge rien
+├── .generic-video-downloader-tmp/           # fichiers temporaires (supprimés en cas de succès)
+└── generic-video-downloader.log             # journal détaillé (sorties yt-dlp et ffmpeg)
 ```
 
-Les noms de fichiers reprennent le titre YouTube, sans les caractères interdits.
-Si deux vidéos ont le même titre, l'identifiant est ajouté : `Titre [dQw4w9WgXcQ].mp3`.
+Les noms de fichiers reprennent le titre de la vidéo, sans les caractères interdits.
+Si deux vidéos ont le même titre, l'identifiant est ajouté : `Titre [dQw4w9WgXcQ].mp3`
+(YouTube) ou `Titre [arte-1a2b3c4d5e6f].mp3` (autres sites : site + empreinte de l'URL).
+
+Une archive `.ytgrab-archive.json` créée avant le renommage (version 3) est relue
+automatiquement, puis enregistrée sous le nouveau nom : rien n'est retéléchargé.
 
 ## Architecture
 
 ```
 youtube-grabber/
 ├── install.sh              # installation + génération des liens symboliques
-├── ytgrab_launcher.py      # vrai point d'entrée
-├── ytgrab.py         ─┐
-├── ytgrab-ncurses.py  ├─ liens symboliques → ytgrab_launcher.py (le nom choisit l'interface)
-├── ytgrab-qt.py       │
-├── ytgrab-gtk.py     ─┘
-├── ytgrabber/
+├── generic_video_downloader_launcher.py      # vrai point d'entrée
+├── generic-video-downloader.py         ─┐
+├── generic-video-downloader-ncurses.py  ├─ liens symboliques → generic_video_downloader_launcher.py (le nom choisit l'interface)
+├── generic-video-downloader-qt.py       │
+├── generic-video-downloader-gtk.py     ─┘
+├── generic_video_downloader/
 │   ├── core.py             # moteur, dépendances, ncurses, texte, contrôleur graphique
-│   ├── ui_qt.py            # fenêtre Qt (importée seulement pour ytgrab-qt)
-│   └── ui_gtk.py           # fenêtre GTK 4 (importée seulement pour ytgrab-gtk)
+│   ├── ui_qt.py            # fenêtre Qt (importée seulement pour generic-video-downloader-qt)
+│   └── ui_gtk.py           # fenêtre GTK 4 (importée seulement pour generic-video-downloader-gtk)
 ├── tests/                  # pytest : unitaires, conversion réelle, bout en bout, fenêtres Qt/GTK
 └── docs/                   # ARCHITECTURE.md, DEVELOPPEMENT.md, captures
 ```
 
 | Composant | Pattern | Rôle |
 |---|---|---|
-| `backend_from_program` | — | nom d'appel (`ytgrab-qt.py`…) → interface |
+| `backend_from_program` | — | nom d'appel (`generic-video-downloader-qt.py`…) → interface |
 | `DependencyManager`, `PythonPackage`, `SystemBinary`, `ImportProbe`… | Strategy | vérification et installation des dépendances, relance dans le bon venv |
 | `AudioFormat`, `VideoFormat` | Strategy | profils d'encodage (codec, conteneur, copie sans réencodage) |
 | `Downloader` | Adapter | encapsule l'API Python de yt-dlp (hooks de progression, annulation) |
@@ -270,15 +307,17 @@ l'assistant, les fenêtres, les options CLI et la conversion le prennent en comp
 
 | Symptôme | Solution |
 |---|---|
-| `HTTP Error 403` / `Sign in to confirm you're not a bot` | mettre à jour yt-dlp (`pip install -U "yt-dlp[default]"` dans le venv), installer `deno` |
+| `HTTP Error 403` / `Sign in to confirm you're not a bot` | mettre à jour yt-dlp (`pip install -U "yt-dlp[default,curl-cffi]"` dans le venv), installer `deno` |
 | `Requested format is not available` | choisir une autre qualité vidéo, ou `-q best` |
+| `impersonate target … not available` (Dailymotion, Vimeo…) | `curl_cffi` manquant : relancer `generic-video-downloader --check-deps` ou `./install.sh` |
+| `This format is DRM protected` | vidéo chiffrée (certaines vidéos Vimeo, TF1+, M6+…) : yt-dlp ne la télécharge pas, aucun contournement |
 | Caractères bizarres dans l'interface | utiliser un terminal UTF-8 (`locale` doit afficher `UTF-8`) |
 | La fenêtre est trop petite | 70×10 minimum pour le tableau de bord, 60×20 pour l'assistant |
-| Qt : `libGL.so.1: cannot open shared object file` | Python qui ne voit pas les bibliothèques système (linuxbrew…) : `ytgrab-qt` bascule seul sur `.venv-system` ; sinon `sudo apt install libgl1 libegl1` |
+| Qt : `libGL.so.1: cannot open shared object file` | Python qui ne voit pas les bibliothèques système (linuxbrew…) : `generic-video-downloader-qt` bascule seul sur `.venv-system` ; sinon `sudo apt install libgl1 libegl1` |
 | Qt : `Could not load the Qt platform plugin "xcb"` | `sudo apt install libxcb-cursor0` |
-| GTK : `No module named 'gi'` | `sudo apt install python3-gi gir1.2-gtk-4.0`, puis relancer `ytgrab-gtk` |
-| `ytgrab-qt` / `ytgrab-gtk` sans écran (SSH…) | bascule automatique sur l'interface terminal |
-| Plus de détails | lire `<sortie>/ytgrab.log` |
+| GTK : `No module named 'gi'` | `sudo apt install python3-gi gir1.2-gtk-4.0`, puis relancer `generic-video-downloader-gtk` |
+| `generic-video-downloader-qt` / `generic-video-downloader-gtk` sans écran (SSH…) | bascule automatique sur l'interface terminal |
+| Plus de détails | lire `<sortie>/generic-video-downloader.log` |
 
 ## Documentation développeur
 
@@ -292,4 +331,5 @@ Tests : `.venv-system/bin/python -m pytest` (toutes interfaces) ou `.venv/bin/py
 
 Ne téléchargez que des contenus pour lesquels vous avez les droits nécessaires
 (vos propres vidéos, licences libres, usage privé autorisé par la loi de votre pays),
-dans le respect des conditions d'utilisation de YouTube.
+dans le respect des conditions d'utilisation de chaque site. L'outil ne contourne ni les DRM
+ni les restrictions géographiques.

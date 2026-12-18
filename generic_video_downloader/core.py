@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ytgrab — Téléchargeur YouTube (audio et/ou vidéo) : interfaces ncurses (défaut), Qt et GTK.
+generic-video-downloader — Téléchargeur vidéo (YouTube, Dailymotion, Vimeo, PeerTube, replays TV…), audio et/ou vidéo :
+interfaces ncurses (défaut), Qt et GTK.
 
-L'interface est choisie d'après le nom d'appel : ytgrab.py / ytgrab-ncurses.py → ncurses,
-ytgrab-qt.py → Qt (PySide6), ytgrab-gtk.py → GTK 4 (PyGObject). --ui force un choix.
+L'interface est choisie d'après le nom d'appel : generic-video-downloader.py / generic-video-downloader-ncurses.py → ncurses,
+generic-video-downloader-qt.py → Qt (PySide6), generic-video-downloader-gtk.py → GTK 4 (PyGObject). --ui force un choix.
 
 Fonctionnalités
 ---------------
@@ -12,7 +13,7 @@ Fonctionnalités
   deux, format de sortie, qualité, dossier, nombre de téléchargements parallèles.
 * Formats audio : MP3, M4A (AAC), Opus, Ogg Vorbis, FLAC, WAV.
   Formats vidéo : MP4, MKV, WebM — qualité Max / 2160p / 1440p / 1080p / 720p / 480p / 360p.
-* Vérification des dépendances au démarrage (yt-dlp, ffmpeg, ffprobe, runtime JS)
+* Vérification des dépendances au démarrage (yt-dlp, curl_cffi, ffmpeg, ffprobe, runtime JS)
   avec proposition d'installation (pip, venv local, gestionnaire de paquets).
 * Interface plein écran : une ligne par vidéo, jauges « téléchargement » et
   « conversion », jauge globale, vitesse, ETA, détail des erreurs.
@@ -20,7 +21,9 @@ Fonctionnalités
 * Téléchargements parallèles, nouvelles tentatives avec backoff exponentiel,
   annulation propre (q / Ctrl+C), écriture atomique des fichiers.
 * Tags (titre, artiste, date, URL) et pochette (MP3 / M4A / FLAC).
-* Dédoublonnage des URLs (watch, youtu.be, shorts, playlist&index…) et archive
+* Sites autorisés : YouTube et 65 autres plateformes (``SITES`` / ``--sites``), instances PeerTube,
+  passerelles IPFS et domaines ajoutés par ``--allow-domain``.
+* Dédoublonnage des URLs (watch, youtu.be, shorts, playlist&index, paramètres utm_*…) et archive
   des fichiers déjà produits : relancer le script ne refait rien d'inutile.
 
 Design patterns
@@ -37,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import importlib
 import importlib.metadata
 import importlib.util
@@ -60,11 +64,12 @@ from datetime import date
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-__version__ = "3.0.0"
-APP_NAME = "ytgrab"
+__version__ = "4.0.0"
+APP_NAME = "generic-video-downloader"
 
-# Racine du projet (le paquet ytgrabber/ est dans le dossier du lanceur).
+# Racine du projet (le paquet generic_video_downloader/ est dans le dossier du lanceur).
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
 REQUIREMENTS_FILE = SCRIPT_DIR / "requirements.txt"
 REQUIREMENTS_QT = SCRIPT_DIR / "requirements-qt.txt"
@@ -72,8 +77,8 @@ VENV_DIR = SCRIPT_DIR / ".venv"
 VENV_SYS_DIR = SCRIPT_DIR / ".venv-system"   # Python de la distribution (GTK, Qt si besoin)
 DEFAULT_LINKS_FILE = "links.txt"
 DEFAULT_OUTPUT = Path("telechargements")
-REEXEC_ENV = "YTGRAB_REEXEC"
-VERIFIED_ENV = "YTGRAB_VERIFIED"   # « ui:python » déjà validé avant une relance
+REEXEC_ENV = "GVD_REEXEC"
+VERIFIED_ENV = "GVD_VERIFIED"   # « ui:python » déjà validé avant une relance
 YTDLP_MAX_AGE_DAYS = 60
 
 EXIT_OK, EXIT_PARTIAL, EXIT_DEPS, EXIT_USAGE, EXIT_CANCELLED = 0, 1, 2, 3, 130
@@ -125,7 +130,7 @@ def error(msg: str) -> None:
 def banner() -> None:
     line = "═" * 60
     say(Ansi.c(line, "magenta"))
-    say(Ansi.c(f"  ♫  {APP_NAME} v{__version__}  —  YouTube → audio / vidéo", "bold", "magenta"))
+    say(Ansi.c(f"  ♫  {APP_NAME} v{__version__}  —  vidéos web → audio / vidéo", "bold", "magenta"))
     say(Ansi.c(line, "magenta"))
 
 
@@ -157,23 +162,23 @@ def setup_logging(log_file: Optional[Path], verbose: bool) -> None:
 # ═════════════════════════════════════════════════════════════════════════════
 #  Exceptions
 # ═════════════════════════════════════════════════════════════════════════════
-class YtGrabError(Exception):
+class VideoDownloaderError(Exception):
     """Erreur de base de l'application."""
 
 
-class DependencyError(YtGrabError):
+class DependencyError(VideoDownloaderError):
     """Dépendance obligatoire absente."""
 
 
-class CancelledByUser(YtGrabError):
+class CancelledByUser(VideoDownloaderError):
     """Annulation demandée."""
 
 
-class NonRetryableError(YtGrabError):
+class NonRetryableError(VideoDownloaderError):
     """Erreur définitive (vidéo privée, supprimée…)."""
 
 
-class ConversionError(YtGrabError):
+class ConversionError(VideoDownloaderError):
     """Échec ffmpeg."""
 
 
@@ -509,7 +514,9 @@ class DependencyManager:
         self.prompter = prompter
         self.ui = ui
         self.ytdlp = PythonPackage("yt-dlp", "yt_dlp", "yt-dlp", REQUIREMENTS_FILE,
-                                   "extraction / téléchargement YouTube")
+                                   "extraction / téléchargement des vidéos")
+        self.curl_cffi = PythonPackage("curl_cffi", "curl_cffi", "curl_cffi", REQUIREMENTS_FILE,
+                                       "imitation de navigateur (Dailymotion, Vimeo…)")
         self.pyside = PythonPackage("PySide6", "PySide6", "PySide6-Essentials", REQUIREMENTS_QT,
                                     "interface graphique Qt")
         self.gtk = GtkBinding()
@@ -526,7 +533,7 @@ class DependencyManager:
 
     @property
     def python_packages(self) -> list[PythonPackage]:
-        return [self.ytdlp] + ([self.pyside] if self.ui == "qt" else [])
+        return [self.ytdlp, self.curl_cffi] + ([self.pyside] if self.ui == "qt" else [])
 
     @property
     def all(self) -> list[Dependency]:
@@ -916,14 +923,19 @@ class TrackStore:
 class Archive:
     """Repository JSON {"<id>:<ext>": nom_de_fichier} des fichiers déjà produits."""
 
-    FILENAME = ".ytgrab-archive.json"
+    FILENAME = f".{APP_NAME}-archive.json"
+    LEGACY_FILENAME = ".ytgrab-archive.json"   # avant le renommage (version 3) : toujours relue
 
     def __init__(self, directory: Path):
         self.directory = directory
         self.path = directory / self.FILENAME
         self._lock = threading.Lock()
+        source = self.path
+        if not source.exists() and (directory / self.LEGACY_FILENAME).exists():
+            source = directory / self.LEGACY_FILENAME
+            log.info("Reprise de l'archive %s (ancien nom)", source.name)
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(source.read_text(encoding="utf-8"))
             self._data: dict[str, str] = data if isinstance(data, dict) else {}
         except FileNotFoundError:
             self._data = {}
@@ -953,8 +965,123 @@ class Archive:
 # ═════════════════════════════════════════════════════════════════════════════
 #  URLs
 # ═════════════════════════════════════════════════════════════════════════════
+@dataclass(frozen=True)
+class Site:
+    """Un site autorisé : préfixe de clé, nom affiché, domaines (sous-domaines inclus), catégorie."""
+    key: str
+    name: str
+    domains: tuple[str, ...]
+    category: str
+
+
+@dataclass(frozen=True)
+class Link:
+    """Une vidéo à télécharger : clé stable (archive, dossier temporaire), URL nettoyée, site."""
+    key: str
+    url: str
+    site: str = "YouTube"
+
+
+def _sites(category: str, *entries: tuple[str, str, str]) -> list[Site]:
+    return [Site(key, name, tuple(domains.split()), category) for key, name, domains in entries]
+
+
+# Sites autorisés en plus de YouTube. yt-dlp a un extracteur dédié pour la plupart ;
+# les autres passent par son extracteur générique (lecteur intégré à la page).
+# Les contenus protégés par DRM (TF1+, M6+, BBC iPlayer, CBC Gem…) restent refusés par yt-dlp,
+# et beaucoup de replays sont réservés à leur pays (géoblocage).
+SITES: list[Site] = [
+    Site("youtube", "YouTube", ("youtube.com", "youtube-nocookie.com", "youtu.be"), "Généralistes"),
+    *_sites("Généralistes",
+            ("dailymotion", "Dailymotion", "dailymotion.com dai.ly"),
+            ("vimeo", "Vimeo", "vimeo.com"),
+            ("rumble", "Rumble", "rumble.com"),
+            ("odysee", "Odysee", "odysee.com lbry.tv"),
+            ("twitch", "Twitch", "twitch.tv"),
+            ("kick", "Kick", "kick.com"),
+            ("facebook", "Facebook Watch", "facebook.com fb.watch"),
+            ("tiktok", "TikTok", "tiktok.com"),
+            ("instagram", "Instagram Reels", "instagram.com"),
+            ("x", "X (Twitter)", "x.com twitter.com")),
+    *_sites("Alternatives et indépendantes",
+            ("bitchute", "BitChute", "bitchute.com"),
+            ("brighteon", "Brighteon", "brighteon.com"),
+            ("freespeechtv", "Free Speech TV", "freespeech.org"),
+            ("archive", "Internet Archive", "archive.org"),
+            ("thinkific", "Thinkific", "thinkific.com")),
+    *_sites("Décentralisées et open source",
+            ("peertube", "PeerTube", "joinpeertube.org framatube.org"),
+            ("owncast", "Owncast (démo)", "watch.owncast.online"),
+            ("mediagoblin", "GNU MediaGoblin", "mediagoblin.org"),
+            ("funkwhale", "Funkwhale", "funkwhale.audio open.audio"),
+            ("livepeer", "Livepeer", "lvpr.tv livepeer.studio"),
+            ("ipfs", "IPFS", "ipfs.io dweb.link")),
+    *_sites("Documentaires et éducatif",
+            ("arte", "ARTE", "arte.tv"),
+            ("ted", "TED", "ted.com"),
+            ("curiositystream", "Curiosity Stream", "curiositystream.com"),
+            ("nebula", "Nebula", "nebula.tv nebula.app"),
+            ("francetv", "France.tv", "france.tv francetvinfo.fr")),
+    *_sites("Replay TV France",
+            ("france24", "France 24", "france24.com"),
+            ("tf1", "TF1+", "tf1.fr tf1info.fr"),
+            ("m6", "M6+", "m6.fr 6play.fr"),
+            ("lcp", "LCP", "lcp.fr"),
+            ("publicsenat", "Public Sénat", "publicsenat.fr"),
+            ("lci", "LCI", "lci.fr"),
+            ("bfmtv", "BFMTV", "bfmtv.com"),
+            ("cnews", "CNEWS", "cnews.fr"),
+            ("tv5monde", "TV5MONDE", "tv5monde.com tv5mondeplus.com"),
+            ("rtbf", "RTBF Auvio", "rtbf.be")),
+    *_sites("Chaînes internationales",
+            ("bbc", "BBC / BBC iPlayer", "bbc.co.uk bbc.com"),
+            ("dw", "Deutsche Welle", "dw.com"),
+            ("rte", "RTÉ Player", "rte.ie"),
+            ("pbs", "PBS", "pbs.org"),
+            ("cbc", "CBC Gem", "cbc.ca"),
+            ("aljazeera", "Al Jazeera", "aljazeera.com"),
+            ("euronews", "Euronews", "euronews.com"),
+            ("nhk", "NHK World", "nhk.or.jp"),
+            ("trtworld", "TRT World", "trtworld.com"),
+            ("cgtn", "CGTN", "cgtn.com"),
+            ("abcnews", "ABC News", "abcnews.go.com"),
+            ("cbsnews", "CBS News", "cbsnews.com"),
+            ("nbcnews", "NBC News", "nbcnews.com")),
+    *_sites("Documentaires, enquêtes et reportages",
+            ("ushuaiatv", "Ushuaïa TV", "ushuaiatv.fr"),
+            ("natgeo", "National Geographic", "nationalgeographic.com natgeotv.com"),
+            ("discovery", "Discovery", "discovery.com discoveryplus.com"),
+            ("history", "History", "history.com"),
+            ("scienceetvie", "Science & Vie", "science-et-vie.com"),
+            ("lemonde", "Le Monde", "lemonde.fr"),
+            ("brut", "Brut", "brut.media"),
+            ("konbini", "Konbini", "konbini.com"),
+            ("mediapart", "Mediapart", "mediapart.fr"),
+            ("blast", "Blast", "blast-info.fr"),
+            ("thinkerview", "Thinkerview", "thinkerview.com"),
+            ("elucid", "Élucid", "elucid.media")),
+    *_sites("Archives et plateformes publiques",
+            ("ina", "INA", "ina.fr"),
+            ("cnc", "CNC", "cnc.fr"),
+            ("openculture", "Open Culture", "openculture.com"),
+            ("canalu", "Canal-U", "canal-u.tv")),
+]
+
+
+def sites_by_category() -> dict[str, list[Site]]:
+    out: dict[str, list[Site]] = {}
+    for s in SITES:
+        out.setdefault(s.category, []).append(s)
+    return out
+
+
 class UrlParser:
-    """Extrait les identifiants YouTube de n'importe quel texte (chat copié-collé, etc.)."""
+    """Extrait les liens vidéo reconnus de n'importe quel texte (chat copié-collé, etc.).
+
+    YouTube garde son identifiant natif (11 caractères) ; les autres sites autorisés
+    (``SITES``, instances PeerTube, passerelles IPFS, ``--allow-domain``) reçoivent une
+    clé stable « <site>-<empreinte de l'URL nettoyée> », utilisée pour l'archive et le dédoublonnage.
+    """
 
     URL_RE = re.compile(r"https?://[^\s<>\"'\]\[]+", re.IGNORECASE)
     ID_PATTERNS = [
@@ -962,22 +1089,103 @@ class UrlParser:
                    r"([A-Za-z0-9_-]{11})"),
         re.compile(r"youtu\.be/([A-Za-z0-9_-]{11})"),
     ]
+    YOUTUBE_DOMAINS = ("youtube.com", "youtube-nocookie.com", "youtu.be")
+    # Logiciels auto-hébergés reconnus à la forme du chemin, quel que soit le domaine.
+    PATH_RULES = [
+        (Site("peertube", "PeerTube (toute instance)", (), "Décentralisées et open source"),
+         re.compile(r"^/(?:w/(?!p/)[A-Za-z0-9]{20,24}|videos/watch/(?!playlist/)[0-9a-f-]{36})/?$")),
+        (Site("ipfs", "IPFS (passerelle)", (), "Décentralisées et open source"),
+         re.compile(r"^/ipfs/[A-Za-z0-9]{46,}(?:/.*)?$")),
+    ]
+    # Réécritures vers une forme que yt-dlp sait extraire sans compte. Exemple : les pages
+    # vimeo.com/<id> exigent désormais une connexion, le lecteur player.vimeo.com non.
+    REWRITES = [
+        (re.compile(r"^https?://(?:www\.)?vimeo\.com/(\d+)(?:/([0-9a-f]{6,}))?/?(?:\?.*)?$"),
+         lambda m: f"https://player.vimeo.com/video/{m.group(1)}" + (f"?h={m.group(2)}" if m.group(2) else "")),
+    ]
+    TRACKING = re.compile(r"^(?:utm_\w+|fbclid|gclid|igsh|igshid|si|mc_[ce]id|xtor|at_\w+)$", re.IGNORECASE)
+    TRAILING = ".,;:!?)»"
+    extra_domains: tuple[str, ...] = ()   # --allow-domain (Owncast, MediaGoblin… auto-hébergés)
+
+    @classmethod
+    def allow_domains(cls, domains: Iterable[str]) -> None:
+        cleaned = []
+        for d in domains:
+            d = d.strip().lower()
+            d = re.sub(r"^[a-z]+://", "", d).split("/")[0].split(":")[0].removeprefix("www.")
+            if d:
+                cleaned.append(d)
+        cls.extra_domains = tuple(dict.fromkeys(cleaned))
+
+    @staticmethod
+    def _host_in(host: str, domains: Iterable[str]) -> bool:
+        return any(host == d or host.endswith("." + d) for d in domains)
+
+    @classmethod
+    def site_for(cls, host: str) -> Optional[Site]:
+        host = host.lower().split(":")[0].rstrip(".")
+        return next((s for s in SITES if cls._host_in(host, s.domains)), None)
+
+    @classmethod
+    def clean(cls, url: str) -> str:
+        """URL sans fragment ni paramètres de suivi (utm_*, fbclid…), schéma et hôte en minuscules."""
+        parts = urlsplit(url)
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not cls.TRACKING.match(k)]
+        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path or "/",
+                           urlencode(query, doseq=True), ""))
+
+    @classmethod
+    def parse(cls, url: str) -> Optional[Link]:
+        """Lien reconnu, ou None (site non autorisé, page d'accueil, chaîne YouTube…)."""
+        vid = next((m.group(1) for p in cls.ID_PATTERNS if (m := p.search(url))), None)
+        if vid:
+            return Link(vid, cls.canonical(vid), "YouTube")
+        url = url.rstrip(cls.TRAILING)
+        try:
+            parts = urlsplit(url)
+            host = (parts.hostname or "").rstrip(".")
+        except ValueError:
+            return None
+        if not host or cls._host_in(host, cls.YOUTUBE_DOMAINS):
+            return None                      # chaîne, playlist, recherche YouTube… : pas une vidéo
+        site = cls.site_for(host)
+        if site is None:
+            site = next((s for s, rule in cls.PATH_RULES if rule.match(parts.path)), None)
+        if site is None and cls._host_in(host, cls.extra_domains):
+            site = Site("web", host, (host,), "Domaines ajoutés")
+        if site is None or (parts.path in ("", "/") and not parts.query):
+            return None
+        clean = cls.clean(url)
+        for pattern, rewrite in cls.REWRITES:
+            if m := pattern.match(clean):
+                clean = rewrite(m)
+        digest = hashlib.sha1(clean.encode("utf-8")).hexdigest()[:12]
+        return Link(f"{site.key}-{digest}", clean, site.name)
+
+    @classmethod
+    def extract(cls, text: str) -> list[Link]:
+        links, seen = [], set()
+        for url in cls.URL_RE.findall(text):
+            link = cls.parse(url)
+            if link is None:
+                log.warning("URL ignorée (site non pris en charge ou pas une vidéo) : %s", url)
+            elif link.key not in seen:
+                seen.add(link.key)
+                links.append(link)
+        return links
 
     @classmethod
     def extract_ids(cls, text: str) -> list[str]:
-        ids, seen = [], set()
-        for url in cls.URL_RE.findall(text):
-            vid = next((m.group(1) for p in cls.ID_PATTERNS if (m := p.search(url))), None)
-            if vid is None:
-                log.warning("URL ignorée (pas une vidéo YouTube) : %s", url)
-            elif vid not in seen:
-                seen.add(vid)
-                ids.append(vid)
-        return ids
+        return [link.key for link in cls.extract(text)]
 
     @staticmethod
     def canonical(video_id: str) -> str:
         return f"https://www.youtube.com/watch?v={video_id}"
+
+    @staticmethod
+    def as_link(item: "Link | str") -> Link:
+        """Accepte un Link ou un identifiant YouTube nu (compatibilité)."""
+        return item if isinstance(item, Link) else Link(item, UrlParser.canonical(item), "YouTube")
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1072,7 +1280,10 @@ ProgressCB = Callable[[float, Optional[float], Optional[int], Optional[int]], No
 class Downloader:
     NON_RETRYABLE = ("private video", "video unavailable", "this video is not available",
                      "has been removed", "members-only", "copyright", "confirm your age",
-                     "unsupported url", "has been terminated", "requested format is not available")
+                     "unsupported url", "has been terminated", "requested format is not available",
+                     "drm", "in your country", "from your location", "geo restrict",
+                     "account authentication is required", "requires authentication",
+                     "only works when logged-in")
     THUMB_EXTS = (".webp", ".jpg", ".jpeg", ".png")
 
     def __init__(self, cancel: threading.Event):
@@ -1098,7 +1309,7 @@ class Downloader:
         msg = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).replace("ERROR: ", "").strip()
         if any(p in msg.lower() for p in self.NON_RETRYABLE):
             return NonRetryableError(msg)
-        return YtGrabError(msg or exc.__class__.__name__)
+        return VideoDownloaderError(msg or exc.__class__.__name__)
 
     def resolve(self, url: str) -> dict:
         """Extraction des métadonnées SANS sélection de format (réutilisable ensuite)."""
@@ -1157,7 +1368,7 @@ class Downloader:
                           if p.suffix.lower() not in self.THUMB_EXTS
                           and not p.name.endswith((".part", ".ytdl", ".json"))), None)
         if media is None:
-            raise YtGrabError(f"fichier {tag} introuvable après téléchargement")
+            raise VideoDownloaderError(f"fichier {tag} introuvable après téléchargement")
         thumb = None
         if thumbnail:
             thumb = next((p for ext in self.THUMB_EXTS
@@ -1173,7 +1384,7 @@ class Transcoder:
         self.cancel = cancel
         self.ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
         self.ffprobe = shutil.which("ffprobe") or "ffprobe"
-        # Si ytgrab meurt brutalement (kill -9, plantage), le noyau termine ffmpeg :
+        # Si generic-video-downloader meurt brutalement (kill -9, plantage), le noyau termine ffmpeg :
         # pas de processus orphelin qui continuerait à écrire sur le disque.
         setpriv = shutil.which("setpriv")
         self._guard = [setpriv, "--pdeathsig", "TERM", "--"] if setpriv and sys.platform.startswith("linux") else []
@@ -1382,7 +1593,7 @@ class DownloadStep(Step):
         self.store.update(idx, dl_progress=1.0, speed=None, eta=None, message="")
 
     def before_retry(self, ctx: JobContext) -> None:
-        # Les URL de flux YouTube sont signées et expirent (HTTP 403) :
+        # Les URL de flux (YouTube et bien d'autres) sont signées et expirent (HTTP 403) :
         # on repart de fichiers propres et de métadonnées fraîches.
         for p in ctx.workdir.glob("*"):
             if p.is_file() and p.name.endswith((".part", ".ytdl")) or ".part-Frag" in p.name:
@@ -1464,7 +1675,7 @@ class TrackPipeline:
                 return
             except (CancelledByUser, SkipTrack, NonRetryableError):
                 raise
-            except YtGrabError as exc:
+            except VideoDownloaderError as exc:
                 if n >= attempts or self.cancel.is_set():
                     raise
                 delay = min(2 ** n, 30)
@@ -1477,7 +1688,7 @@ class TrackPipeline:
                     step.before_retry(ctx)
                 except (CancelledByUser, NonRetryableError):
                     raise
-                except YtGrabError as prep_exc:
+                except VideoDownloaderError as prep_exc:
                     log.warning("[%s] préparation de la reprise échouée : %s", ctx.video_id, prep_exc)
 
     def run(self, ctx: JobContext) -> None:
@@ -1489,7 +1700,7 @@ class TrackPipeline:
             self.store.update(idx, state=State.SKIPPED, message=str(s), outputs=tuple(s.paths))
         except CancelledByUser:
             self.store.update(idx, state=State.CANCELLED, message="annulé", speed=None, eta=None)
-        except (YtGrabError, OSError) as exc:
+        except (VideoDownloaderError, OSError) as exc:
             msg = (str(exc).strip().splitlines() or [exc.__class__.__name__])[-1]
             self.store.update(idx, state=State.FAILED, message=msg[:300], speed=None, eta=None)
         except Exception as exc:  # noqa: BLE001 - un worker ne doit jamais mourir en silence
@@ -1629,7 +1840,7 @@ class CursesWizard(Wizard):
                     return None
                 continue
             put(scr, 0, 0, f" ♫ {APP_NAME} — Nouveau téléchargement ".ljust(w), colors.header)
-            put(scr, 2, 3, f"{count} vidéo{'s' if count > 1 else ''} YouTube trouvée{'s' if count > 1 else ''}.",
+            put(scr, 2, 3, f"{count} vidéo{'s' if count > 1 else ''} trouvée{'s' if count > 1 else ''}.",
                 colors.bold)
             put(scr, 3, 3, "Choisissez ce que vous voulez récupérer :", colors.dim)
 
@@ -2101,20 +2312,21 @@ def create_view(kind: str, store: TrackStore, bus: EventBus, config: Config) -> 
 class Session:
     """Un lot de téléchargements : configuration + état + gestionnaire de tâches."""
 
-    def __init__(self, settings: Settings, ids: list[str], *, embed_cover: bool = True, retries: int = 3,
+    def __init__(self, settings: Settings, ids: "list[Link | str]", *, embed_cover: bool = True, retries: int = 3,
                  force: bool = False, log_file: Optional[Path] = None, verbose: bool = False,
                  downloader_factory: Optional[Callable[[threading.Event], Any]] = None):
         out = settings.output_dir.expanduser().resolve()
         out.mkdir(parents=True, exist_ok=True)
         self.settings = replace(settings, output_dir=out)
-        self.config = Config(settings=self.settings, output_dir=out, tmp_dir=out / ".ytgrab-tmp",
+        self.config = Config(settings=self.settings, output_dir=out, tmp_dir=out / f".{APP_NAME}-tmp",
                              embed_cover=embed_cover, retries=max(0, retries), force=force)
-        self.log_file = log_file or (out / "ytgrab.log")
+        self.log_file = log_file or (out / f"{APP_NAME}.log")
         setup_logging(self.log_file, verbose)
         log.info("=== %s v%s — %d vidéos — %s → %s ===", APP_NAME, __version__, len(ids),
                  self.settings.describe(), out)
         self.bus = EventBus()
-        self.store = TrackStore([Track(i, v, UrlParser.canonical(v)) for i, v in enumerate(ids, 1)], self.bus)
+        links = [UrlParser.as_link(x) for x in ids]
+        self.store = TrackStore([Track(i, ln.key, ln.url) for i, ln in enumerate(links, 1)], self.bus)
         self.manager = JobManager(self.store, self.config, Archive(out), downloader_factory)
 
 
@@ -2175,9 +2387,10 @@ class GuiController:
     def start(self, settings: Settings, links_text: str) -> tuple[bool, str]:
         if self.running:
             return False, "Un téléchargement est déjà en cours."
-        ids = UrlParser.extract_ids(links_text)
+        ids = UrlParser.extract(links_text)
         if not ids:
-            return False, "Aucun lien YouTube reconnu. Collez des liens dans la zone « Liens »."
+            return False, ("Aucun lien vidéo reconnu (YouTube, Vimeo, ARTE… : voir generic-video-downloader --sites). "
+                           "Collez des liens dans la zone « Liens ».")
         self.settings, self.links_text = replace(settings), links_text
         try:
             self.session = Session(self.settings, ids, **self._opts)
@@ -2212,15 +2425,38 @@ class GuiController:
 # ═════════════════════════════════════════════════════════════════════════════
 #  Application (Facade)
 # ═════════════════════════════════════════════════════════════════════════════
+def print_sites() -> None:
+    """Affiche les sites autorisés, par catégorie (--sites)."""
+    say(Ansi.c("Sites pris en charge", "bold", "underline"))
+    for category, sites in sites_by_category().items():
+        say()
+        say(Ansi.c(category, "bold", "cyan"))
+        for site in sites:
+            say(f"  {site.name:<28} {Ansi.c(' '.join(site.domains), 'grey')}")
+    say()
+    say(Ansi.c("Reconnus sur tout domaine", "bold", "cyan"))
+    say("  PeerTube                     …/w/<id>, …/videos/watch/<uuid>")
+    say("  IPFS                         …/ipfs/<cid>")
+    if UrlParser.extra_domains:
+        say()
+        say(Ansi.c("Ajoutés par --allow-domain", "bold", "cyan"))
+        for d in UrlParser.extra_domains:
+            say(f"  {d}")
+    say()
+    say(Ansi.c("Les vidéos protégées par DRM et les replays géobloqués hors de leur pays échouent "
+               "(limite de yt-dlp, pas de contournement).", "grey"))
+
+
 PROGRAM_BACKENDS = {
-    "ytgrab": "auto", "ytgrab-ncurses": "curses", "ytgrab-curses": "curses", "ytgrab-tui": "curses",
-    "ytgrab-plain": "plain", "ytgrab-text": "plain", "ytgrab-qt": "qt", "ytgrab-gtk": "gtk",
+    f"{APP_NAME}{suffix}": ui for suffix, ui in (
+        ("", "auto"), ("-ncurses", "curses"), ("-curses", "curses"), ("-tui", "curses"),
+        ("-plain", "plain"), ("-text", "plain"), ("-qt", "qt"), ("-gtk", "gtk"))
 }
 UI_CHOICES = ["auto", "curses", "ncurses", "plain", "qt", "gtk"]
 
 
 def backend_from_program(argv0: str) -> str:
-    """Le nom d'appel (lien symbolique) choisit l'interface : ytgrab-qt.py → qt, etc."""
+    """Le nom d'appel (lien symbolique) choisit l'interface : generic-video-downloader-qt.py → qt, etc."""
     name = Path(argv0).name
     for suffix in (".py", ".pyw"):
         if name.endswith(suffix):
@@ -2245,7 +2481,7 @@ class Application:
                 chunks.append(f.read_text(encoding="utf-8", errors="replace"))
                 info(f"Liens lus depuis {Ansi.c(str(f), 'bold')}")
             except OSError as exc:
-                raise YtGrabError(f"Lecture de {f} impossible : {exc}")
+                raise VideoDownloaderError(f"Lecture de {f} impossible : {exc}")
         if read_stdin and not chunks and not sys.stdin.isatty():
             chunks.append(sys.stdin.read())
         return "\n".join(chunks)
@@ -2295,18 +2531,22 @@ class Application:
     # ── interfaces graphiques ──
     def _run_gui(self) -> int:
         a = self.args
-        ids = UrlParser.extract_ids(self._collect_text(read_stdin=False))
-        controller = GuiController(self._settings_from_args(), "\n".join(map(UrlParser.canonical, ids)),
+        links = UrlParser.extract(self._collect_text(read_stdin=False))
+        controller = GuiController(self._settings_from_args(), "\n".join(ln.url for ln in links),
                                    embed_cover=not a.no_cover, retries=a.retries, force=a.force, log_file=a.log)
         info(f"Ouverture de l'interface {self.ui.upper()}…")
         if self.ui == "qt":
-            from ytgrabber.ui_qt import run_qt
+            from generic_video_downloader.ui_qt import run_qt
             return run_qt(controller)
-        from ytgrabber.ui_gtk import run_gtk
+        from generic_video_downloader.ui_gtk import run_gtk
         return run_gtk(controller)
 
     def run(self) -> int:
         a = self.args
+        UrlParser.allow_domains(a.allow_domain)
+        if a.sites:
+            print_sites()
+            return EXIT_OK
         banner()
         if self.ui in ("qt", "gtk") and not has_display() and not a.check_deps:
             warn(f"Aucun affichage graphique (DISPLAY / WAYLAND_DISPLAY) : interface {self.ui} indisponible, "
@@ -2321,9 +2561,10 @@ class Application:
             self.ui = ui
             return self._run_gui()
 
-        ids = UrlParser.extract_ids(self._collect_text(read_stdin=True))
+        ids = UrlParser.extract(self._collect_text(read_stdin=True))
         if not ids:
-            error("Aucune URL YouTube trouvée : passez des URLs, -f fichier.txt, ou créez links.txt.")
+            error("Aucune URL vidéo reconnue : passez des URLs, -f fichier.txt, ou créez links.txt "
+                  "(sites pris en charge : --sites).")
             return EXIT_USAGE
         if a.limit:
             ids = ids[: a.limit]
@@ -2352,19 +2593,25 @@ class Application:
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog=APP_NAME,
-        description="Télécharge des vidéos YouTube en audio et/ou vidéo (interfaces ncurses, Qt, GTK).",
+        description="Télécharge des vidéos (YouTube, Dailymotion, Vimeo, PeerTube, ARTE, France.tv, replays TV…) "
+                    "en audio et/ou vidéo (interfaces ncurses, Qt, GTK).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="L'interface dépend du nom d'appel : ytgrab / ytgrab-ncurses (terminal), ytgrab-qt, ytgrab-gtk.\n"
+        epilog="L'interface dépend du nom d'appel : generic-video-downloader / generic-video-downloader-ncurses (terminal), generic-video-downloader-qt, generic-video-downloader-gtk.\n"
                "Sans option de format, un assistant interactif s'ouvre.\n\nExemples :\n"
                "  %(prog)s                                   # assistant + links.txt\n"
                "  %(prog)s -m audio -a mp3 -b 320            # tout en MP3 320 kb/s\n"
                "  %(prog)s -m video -v mp4 -q 720 URL...     # vidéos MP4 720p\n"
-               "  %(prog)s --ui qt                           # fenêtre Qt\n")
+               "  %(prog)s --ui qt                           # fenêtre Qt\n"
+               "  %(prog)s --sites                           # sites pris en charge\n"
+               "  %(prog)s --allow-domain tv.exemple.org URL # Owncast/PeerTube auto-hébergé\n")
     g = p.add_argument_group("source")
-    g.add_argument("urls", nargs="*", help="URLs YouTube (ou texte contenant des URLs)")
+    g.add_argument("urls", nargs="*", help="URLs vidéo (ou texte contenant des URLs) ; voir --sites")
     g.add_argument("-f", "--file", action="append", default=[], metavar="FICHIER",
                    help="fichier contenant des liens (répétable, défaut : links.txt)")
     g.add_argument("--limit", type=int, default=0, help="ne traiter que les N premières vidéos")
+    g.add_argument("--sites", action="store_true", help="lister les sites pris en charge puis quitter")
+    g.add_argument("--allow-domain", action="append", default=[], metavar="DOMAINE",
+                   help="autoriser aussi ce domaine (répétable ; ex. instance Owncast ou MediaGoblin)")
     g = p.add_argument_group("sortie")
     g.add_argument("-m", "--mode", choices=list(MODES), help="audio, video ou both (défaut : audio)")
     g.add_argument("-a", "--audio-format", choices=list(AUDIO_FORMATS), help="format audio (défaut : mp3)")
@@ -2379,12 +2626,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                    help="téléchargements simultanés (défaut : 3)")
     g.add_argument("-r", "--retries", type=int, default=3, help="nouvelles tentatives par vidéo (défaut : 3)")
     g.add_argument("--ui", choices=UI_CHOICES,
-                   help="interface ; par défaut déduite du nom d'appel (ytgrab-qt → qt…), sinon ncurses")
+                   help="interface ; par défaut déduite du nom d'appel (generic-video-downloader-qt → qt…), sinon ncurses")
     g.add_argument("--wizard", action="store_true", help="forcer l'assistant même avec des options")
     g.add_argument("--no-wizard", action="store_true", help="ne jamais afficher l'assistant")
     g.add_argument("-y", "--yes", action="store_true", help="oui à toutes les questions d'installation")
     g.add_argument("--check-deps", action="store_true", help="vérifier/installer les dépendances puis quitter")
-    g.add_argument("--log", type=Path, help="fichier journal (défaut : <sortie>/ytgrab.log)")
+    g.add_argument("--log", type=Path, help="fichier journal (défaut : <sortie>/generic-video-downloader.log)")
     g.add_argument("--verbose", action="store_true", help="journal détaillé sur stderr (mode plain)")
     g.add_argument("--no-color", action="store_true", help="désactiver les couleurs")
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
@@ -2404,7 +2651,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     except DependencyError as exc:
         error(str(exc))
         return EXIT_DEPS
-    except YtGrabError as exc:
+    except VideoDownloaderError as exc:
         error(str(exc))
         return EXIT_USAGE
     except KeyboardInterrupt:

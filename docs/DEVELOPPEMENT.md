@@ -13,7 +13,7 @@
 ```bash
 .venv-system/bin/python -m pytest          # tout, y compris les fenêtres Qt ET GTK (~15 s)
 .venv/bin/python -m pytest                 # Python courant ; les fenêtres indisponibles sont sautées
-.venv-system/bin/python -m pytest -m network   # test réel contre YouTube
+.venv-system/bin/python -m pytest -m network   # tests réels (YouTube, Vimeo, Dailymotion, Internet Archive)
 .venv-system/bin/python -m pytest -k gtk       # un sous-ensemble
 ```
 
@@ -29,7 +29,7 @@
   bibliothèque ne se charge pas.
 * Le downloader est injecté (`JobManager(downloader_factory=…)`, `GuiController(downloader_factory=…)`) :
   tout le pipeline et les fenêtres se testent sans réseau.
-* `YTGRAB_SCREENSHOT_DIR=/tmp/captures` : le test Qt y enregistre `qt.png`.
+* `GVD_SCREENSHOT_DIR=/tmp/captures` : le test Qt y enregistre `qt.png`.
 * Quand Qt et GTK sont chargés dans le **même** processus (suite complète), GLib peut afficher
   un `g_main_context_pop_thread_default: assertion failed` à la sortie : sans conséquence,
   cela n'arrive jamais à l'usage (un seul toolkit par processus).
@@ -37,10 +37,10 @@
 ## Tests manuels des interfaces
 
 ```bash
-./ytgrab-ncurses.py --limit 3 -o /tmp/essai      # assistant + tableau de bord
-./ytgrab-qt.py --limit 3 -o /tmp/essai
-./ytgrab-gtk.py --limit 3 -o /tmp/essai
-tmux new -d -s t -x 130 -y 32 './ytgrab-ncurses.py --limit 3 -o /tmp/essai'
+./generic-video-downloader-ncurses.py --limit 3 -o /tmp/essai      # assistant + tableau de bord
+./generic-video-downloader-qt.py --limit 3 -o /tmp/essai
+./generic-video-downloader-gtk.py --limit 3 -o /tmp/essai
+tmux new -d -s t -x 130 -y 32 './generic-video-downloader-ncurses.py --limit 3 -o /tmp/essai'
 tmux capture-pane -p -t t                        # « capture d'écran » texte de ncurses
 ```
 
@@ -56,7 +56,7 @@ XDG_DATA_HOME=/tmp/s ./install.sh --uninstall --prefix /tmp/p
 
 * Python ≥ 3.9 ; le cœur est testé sous 3.10 (`.venv-system`) et 3.14.
 * Messages destinés à l'utilisateur en français ; détails techniques dans le journal.
-* Aucune sortie de yt-dlp ou ffmpeg sur le terminal : tout passe par `logging` → `ytgrab.log`.
+* Aucune sortie de yt-dlp ou ffmpeg sur le terminal : tout passe par `logging` → `generic-video-downloader.log`.
 * Toute erreur d'un worker devient un état `FAILED` avec un message lisible ;
   aucun thread ne doit mourir en silence.
 * ffmpeg est lancé via `setpriv --pdeathsig TERM` : jamais d'orphelin.

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Interface graphique Qt (PySide6) de ytgrab — lancée via ytgrab-qt.py ou --ui qt.
+"""Interface graphique Qt (PySide6) de generic-video-downloader — lancée via generic-video-downloader-qt.py ou --ui qt.
 
 Tous les widgets sont mis à jour par une minuterie dans le thread Qt, à partir
 d'instantanés (``GuiController.snapshot``) : aucun appel Qt depuis les threads de travail.
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFile
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
                                QSplitter, QStyle, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from ytgrabber.core import (APP_NAME, MODES, GuiController, Settings, State, Track, __version__,
+from generic_video_downloader.core import (APP_NAME, MODES, GuiController, Settings, State, Track, __version__,
                             build_choices, human_eta, human_size)
 
 STATE_COLORS = {
@@ -41,7 +41,7 @@ class MainWindow(QMainWindow):
         self.last_message = ""
         self._rows_for: Optional[object] = None
         self.combos: dict[str, tuple] = {}
-        self.setWindowTitle(f"{APP_NAME} — Téléchargeur YouTube")
+        self.setWindowTitle(f"{APP_NAME} — Téléchargeur vidéo")
         self.setWindowIcon(QIcon.fromTheme("folder-download", self.style().standardIcon(QStyle.SP_ArrowDown)))
         self.resize(1180, 780)
         self._build()
@@ -63,10 +63,11 @@ class MainWindow(QMainWindow):
         root.addLayout(top)
 
         # 1. Liens
-        links_box = QGroupBox("1. Liens YouTube")
+        links_box = QGroupBox("1. Liens vidéo")
         lv = QVBoxLayout(links_box)
         self.links = QPlainTextEdit()
-        self.links.setPlaceholderText("Collez ici vos liens YouTube (un par ligne, ou n'importe quel texte "
+        self.links.setPlaceholderText("Collez ici vos liens vidéo — YouTube, Vimeo, ARTE, PeerTube… "
+                                      "(un par ligne, ou n'importe quel texte "
                                       "qui en contient : ils seront détectés automatiquement).")
         self.links.setPlainText(self.controller.links_text)
         self.links.textChanged.connect(self._update_link_count)
@@ -205,7 +206,7 @@ class MainWindow(QMainWindow):
     def _update_link_count(self) -> None:
         n = self.controller.count_links(self.links.toPlainText())
         self.link_count.setText(f"<b>{n}</b> vidéo{'s' if n > 1 else ''} détectée{'s' if n > 1 else ''}"
-                                if n else "<i>aucun lien YouTube détecté</i>")
+                                if n else "<i>aucun lien vidéo reconnu</i>")
 
     # ── actions ───────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -342,8 +343,8 @@ class MainWindow(QMainWindow):
 def run_qt(controller: GuiController) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
-    app.setApplicationDisplayName("ytgrab")
-    app.setDesktopFileName("ytgrab-qt")
+    app.setApplicationDisplayName("generic-video-downloader")
+    app.setDesktopFileName("generic-video-downloader-qt")
     win = MainWindow(controller)
     win.show()
     # Ctrl+C dans le terminal ferme proprement la fenêtre (la minuterie rend la main à Python).

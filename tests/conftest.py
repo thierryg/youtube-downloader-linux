@@ -1,4 +1,4 @@
-"""Configuration pytest : rend ytgrab importable et fournit des fixtures communes."""
+"""Configuration pytest : rend generic-video-downloader importable et fournit des fixtures communes."""
 from __future__ import annotations
 
 import shutil
@@ -12,15 +12,15 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import ytgrabber.core as ytgrab  # noqa: E402
+import generic_video_downloader.core as gvd  # noqa: E402
 
 HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 requires_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg/ffprobe absents")
 
 
-def make_config(tmp_path: Path, **settings_kw) -> ytgrab.Config:
-    settings = ytgrab.Settings(output_dir=tmp_path, **settings_kw)
-    return ytgrab.Config(settings=settings, output_dir=tmp_path, tmp_dir=tmp_path / ".ytgrab-tmp",
+def make_config(tmp_path: Path, **settings_kw) -> gvd.Config:
+    settings = gvd.Settings(output_dir=tmp_path, **settings_kw)
+    return gvd.Config(settings=settings, output_dir=tmp_path, tmp_dir=tmp_path / ".generic-video-downloader-tmp",
                          embed_cover=True, retries=2, force=False)
 
 
@@ -43,11 +43,11 @@ def cancel() -> threading.Event:
 
 
 @pytest.fixture
-def bus() -> ytgrab.EventBus:
-    return ytgrab.EventBus()
+def bus() -> gvd.EventBus:
+    return gvd.EventBus()
 
 
 @pytest.fixture(autouse=True)
 def _quiet_logging():
-    ytgrab.setup_logging(None, verbose=False)
+    gvd.setup_logging(None, verbose=False)
     yield
