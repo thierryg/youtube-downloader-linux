@@ -10,7 +10,7 @@
 #         →  generic_video_downloader_launcher.py
 #     (le nom d'appel choisit l'interface)
 #  3. installe les dépendances de chaque interface demandée en déléguant à
-#     « generic-video-downloader-<ui>.py --check-deps » (yt-dlp, ffmpeg, PySide6, GTK…)
+#     « generic-video-downloader-<ui>.py --check-deps » (yt-dlp, ffmpeg, VLC, PySide6, GTK…)
 #  4. crée les commandes generic-video-downloader, generic-video-downloader-ncurses,
 #     generic-video-downloader-qt, generic-video-downloader-gtk dans <prefix>/bin
 #  5. ajoute des raccourcis au menu des applications pour Qt et GTK
@@ -201,11 +201,9 @@ make_bin_links() {
 }
 
 write_desktop() {   # write_desktop <id> <nom> <commentaire>
-    local id="$1" name="$2" comment="$3" exec_path download_dir
+    local id="$1" name="$2" comment="$3" exec_path
     if ((DO_BIN)); then exec_path="${BIN_DIR}/${id}"; else exec_path="${PROJECT_DIR}/${id}.py"; fi
-    # Dossier « Téléchargements » réel de l'utilisateur, quelle que soit la langue du bureau.
-    download_dir="$(xdg-user-dir DOWNLOAD 2>/dev/null || true)"
-    [[ -n "$download_dir" && "$download_dir" != "$HOME" ]] || download_dir="${HOME}/Downloads"
+    # Pas de -o : le dossier par défaut est le « Téléchargements » de l'utilisateur (XDG, langue du bureau).
     cat > "${APP_DIR}/${id}.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -213,7 +211,7 @@ Version=1.0
 Name=${name}
 GenericName=Téléchargeur vidéo
 Comment=${comment}
-Exec="${exec_path}" -o "${download_dir}/generic-video-downloader"
+Exec="${exec_path}"
 Path=${HOME}
 Icon=folder-download
 Terminal=false

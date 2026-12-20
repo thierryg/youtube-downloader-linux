@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -218,3 +220,57 @@ def test_parse_args_full() -> None:
 def test_parse_args_rejects_invalid(bad: list[str]) -> None:
     with pytest.raises(SystemExit):
         gvd.parse_args(bad)
+
+
+# ── Liens collés dans l'assistant ncurses / presse-papiers ──────────────────
+def test_parse_links_dedup_and_ignored() -> None:
+    known, _ = gvd.parse_links("https://youtu.be/dQw4w9WgXcQ")
+    text = ("salut https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=x "
+            "https://www.dailymotion.com/video/x8abcd1 https://example.com/page")
+    added, ignored = gvd.parse_links(text, known)
+    assert [ln.url for ln in added] == ["https://www.dailymotion.com/video/x8abcd1"]
+    assert ignored == 1
+
+
+def test_clipboard_falls_back_to_osc52(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(gvd.shutil, "which", lambda name: None)
+    assert gvd.Clipboard.get() is None
+    assert gvd.Clipboard.set("https://youtu.be/dQw4w9WgXcQ") == "OSC 52"
+    import base64
+    assert base64.b64encode(b"https://youtu.be/dQw4w9WgXcQ").decode() in capsys.readouterr().out
+
+
+# ── Dossier par défaut, ouverture dans le dossier / VLC ─────────────────────
+def test_default_download_dir_follows_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("XDG_DOWNLOAD_DIR", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n', encoding="utf-8")
+    if os.name == "posix" and sys.platform != "darwin":
+        assert gvd.default_download_dir() == Path.home() / "Téléchargements"
+    (tmp_path / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/"\n', encoding="utf-8")  # désactivé
+    assert gvd.default_download_dir() == Path.home() / "Downloads"
+    monkeypatch.setenv("XDG_DOWNLOAD_DIR", str(tmp_path / "dl"))
+    assert gvd.default_download_dir() == tmp_path / "dl"
+
+
+def test_opener_reveal_and_vlc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    f = tmp_path / "Clip, l'été.mp4"
+    f.write_bytes(b"x")
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(gvd.Opener, "_spawn", staticmethod(lambda cmd: spawned.append(cmd) or True))
+    monkeypatch.setattr(gvd.Opener, "_show_items", staticmethod(lambda uri: False))
+    monkeypatch.setattr(gvd.Opener, "vlc_command", staticmethod(lambda: ("vlc",)))
+    assert gvd.Opener.reveal_now(f)
+    if sys.platform.startswith("linux"):
+        assert spawned[-1][-1] == str(tmp_path.resolve())     # repli : dossier ouvert par xdg-open / gio
+    assert gvd.Opener.play_vlc([f, tmp_path / "absent.mp4"])
+    assert spawned[-1] == ["vlc", str(f.resolve())]
+    assert not gvd.Opener.reveal_now(tmp_path / "nope" / "x.mp4")
+
+
+def test_finished_outputs_keeps_existing_files(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.mp3", tmp_path / "b.mp3"
+    a.write_bytes(b"x")
+    tracks = [Track(1, "id1", "u1", state=State.DONE, outputs=[a, b]),
+              Track(2, "id2", "u2", state=State.FAILED, outputs=[a])]
+    assert gvd.finished_outputs(tracks) == [a]

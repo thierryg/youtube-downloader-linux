@@ -17,8 +17,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
-from generic_video_downloader.core import (APP_NAME, GuiController, Settings, State, Track, __version__,  # noqa: E402
-                            build_choices, human_eta, human_size)
+from generic_video_downloader.core import (APP_NAME, DEFAULT_OUTPUT, GuiController, Opener, Settings,  # noqa: E402
+                                           State, Track, __version__, build_choices, finished_outputs,
+                                           human_eta, human_size)
 
 STATE_COLORS = {
     State.PENDING: "#7f8c8d", State.RESOLVING: "#2c6fbb", State.DOWNLOADING: "#0a84a5",
@@ -36,7 +37,7 @@ progressbar trough, progressbar progress { min-height: 10px; }
 .ytg-list row { padding: 0; }
 """
 
-COL_WIDTHS = (36, 130, -1, 150, 150, 210)  # -1 : extensible
+COL_WIDTHS = (36, 130, -1, 150, 150, 210, 34)  # -1 : extensible ; dernière colonne : bouton « dossier »
 
 
 def _cell(widget: Gtk.Widget, width: int) -> Gtk.Widget:
@@ -50,9 +51,10 @@ def _cell(widget: Gtk.Widget, width: int) -> Gtk.Widget:
 class TrackRow(Gtk.ListBoxRow):
     """Une ligne du tableau : #, état, titre, 2 jauges, infos."""
 
-    def __init__(self, track: Track):
+    def __init__(self, track: Track, on_reveal: Optional[Callable[[Path], None]] = None):
         super().__init__()
         self.track = track
+        self.on_reveal = on_reveal or Opener.reveal
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         for m in ("top", "bottom"):
             getattr(box, f"set_margin_{m}")(4)
@@ -66,13 +68,25 @@ class TrackRow(Gtk.ListBoxRow):
         self.conv = _cell(Gtk.ProgressBar(show_text=True, valign=Gtk.Align.CENTER), COL_WIDTHS[4])
         self.conv.add_css_class("conv")
         self.info = _cell(Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END), COL_WIDTHS[5])
-        for w in (self.idx, self.state, self.title, self.dl, self.conv, self.info):
+        self.folder = _cell(Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER,
+                                       tooltip_text="Ouvrir dans le dossier", sensitive=False), COL_WIDTHS[6])
+        self.folder.set_has_frame(False)
+        self.folder.connect("clicked", lambda *_: self._reveal())
+        for w in (self.idx, self.state, self.title, self.dl, self.conv, self.info, self.folder):
             box.append(w)
         self.set_child(box)
         self.update(track)
 
+    def _reveal(self) -> None:
+        files = [p for p in self.track.outputs if p.exists()]
+        if files:
+            self.on_reveal(files[0])
+
     def update(self, t: Track) -> None:
         self.track = t
+        has_file = any(p.exists() for p in t.outputs)
+        if self.folder.get_sensitive() != has_file:
+            self.folder.set_sensitive(has_file)
         color = STATE_COLORS[t.state]
         self.state.set_markup(f'<span foreground="{color}" weight="bold">{t.state.symbol}  '
                               f'{escape(t.state.label)}</span>')
@@ -220,7 +234,7 @@ class MainWindow(Gtk.ApplicationWindow):
         header.add_css_class("ytg-header")
         header.set_margin_start(7)
         header.set_margin_end(7)
-        for text, width in zip(("#", "État", "Titre", "Téléchargement", "Conversion", "Infos"), COL_WIDTHS):
+        for text, width in zip(("#", "État", "Titre", "Téléchargement", "Conversion", "Infos", ""), COL_WIDTHS):
             header.append(_cell(Gtk.Label(label=text, xalign=1 if text == "#" else 0), width))
         root.append(header)
         list_scroll = Gtk.ScrolledWindow(vexpand=True)
@@ -245,7 +259,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.status = Gtk.Label(label="Prêt.", xalign=0)
         root.append(self.status)
         foot = Gtk.Label(label=f"{APP_NAME} v{__version__} — double-cliquez sur une ligne terminée "
-                               "pour ouvrir le fichier", xalign=0)
+                               "pour ouvrir le fichier, icône dossier pour la voir dans son dossier", xalign=0)
         foot.add_css_class("dim-label")
         root.append(foot)
 
@@ -261,7 +275,7 @@ class MainWindow(Gtk.ApplicationWindow):
         for key, (ch, dd) in self.combos.items():
             i = dd.get_selected()
             values[key] = ch.options[i if 0 <= i < len(ch.options) else 0][0]
-        out = self.dir_entry.get_text().strip() or "telechargements"
+        out = self.dir_entry.get_text().strip() or str(DEFAULT_OUTPUT)
         return Settings(output_dir=Path(out).expanduser(), **values)
 
     def _on_settings_changed(self) -> None:
@@ -338,6 +352,18 @@ class MainWindow(Gtk.ApplicationWindow):
         if d.exists():
             self._launch(d.resolve().as_uri())
 
+    def reveal(self, path: Path) -> None:
+        """Ouvre le dossier du fichier dans le gestionnaire de fichiers, fichier sélectionné."""
+        Opener.reveal(path)
+        self.status.set_text(f"Ouverture du dossier de {path.name}…")
+
+    def play_vlc(self, files: list[Path]) -> None:
+        if Opener.vlc_command() is None:
+            self._message(Gtk.MessageType.WARNING, "VLC introuvable",
+                          "VLC n'est pas installé (paquet vlc, snap ou Flatpak org.videolan.VLC).")
+        elif not Opener.play_vlc(files):
+            self._message(Gtk.MessageType.WARNING, "VLC", "Impossible de lancer VLC.")
+
     def _on_row_activated(self, _lb: Gtk.ListBox, row: TrackRow) -> None:
         t = row.track
         self._launch(t.outputs[0].resolve().as_uri() if t.outputs else t.url)
@@ -351,11 +377,19 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _message(self, kind: Gtk.MessageType, title: str, text: str,
                  buttons: Gtk.ButtonsType = Gtk.ButtonsType.OK,
-                 on_response: Optional[Callable[[int], None]] = None) -> None:
+                 on_response: Optional[Callable[[int], None]] = None,
+                 extra: tuple[tuple[str, int, bool], ...] = ()) -> None:
+        """Boîte de dialogue non bloquante ; ``extra`` : boutons (libellé, réponse, actif) ajoutés en tête."""
         if not self.interactive:
             return
-        dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind, buttons=buttons, text=title,
+        dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind,
+                                buttons=Gtk.ButtonsType.NONE if extra else buttons, text=title,
                                 secondary_text=text)
+        for label, response, active in extra:
+            dlg.add_button(label, response).set_sensitive(active)
+        if extra:
+            dlg.add_button("Fermer", Gtk.ResponseType.CLOSE)
+            dlg.set_default_response(extra[0][1])
 
         def respond(d, response) -> None:
             d.destroy()
@@ -368,7 +402,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def _populate(self, tracks: list[Track]) -> None:
         for row in self.rows:
             self.listbox.remove(row)
-        self.rows = [TrackRow(t) for t in tracks]
+        self.rows = [TrackRow(t, self.reveal) for t in tracks]
         for row in self.rows:
             self.listbox.append(row)
         self._rows_for = self.controller.session
@@ -408,7 +442,21 @@ class MainWindow(Gtk.ApplicationWindow):
         if failed:
             text += "\n\nÉchecs :\n" + "\n".join(f"• {t.display_title} : {t.message}" for t in failed[:8])
         self.last_message = text
-        self._message(Gtk.MessageType.WARNING if failed else Gtk.MessageType.INFO, "Téléchargement terminé", text)
+        kind = Gtk.MessageType.WARNING if failed else Gtk.MessageType.INFO
+        files = finished_outputs(tracks)
+        if not files:
+            self._message(kind, "Téléchargement terminé", text)
+            return
+        open_folder, open_vlc = 1, 2
+
+        def respond(response: int) -> None:
+            if response == open_folder:
+                self.reveal(files[0])
+            elif response == open_vlc:
+                self.play_vlc(files)
+        self._message(kind, "Téléchargement terminé", text, on_response=respond,
+                      extra=(("Ouvrir le dossier", open_folder, True),
+                             ("Lire avec VLC", open_vlc, Opener.vlc_command() is not None)))
 
     # ── fermeture ─────────────────────────────────────────────────────────
     def _really_close(self) -> None:

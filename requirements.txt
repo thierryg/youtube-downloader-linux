@@ -1,5 +1,6 @@
 # Dépendances Python de generic-video-downloader
-# (ffmpeg/ffprobe sont des binaires système : sudo apt install ffmpeg)
+# (ffmpeg/ffprobe et VLC sont des programmes système : sudo apt install ffmpeg vlc ;
+#  install.sh / --check-deps proposent de les installer)
 # L'extra [default] apporte yt-dlp-ejs (déchiffrement YouTube), certifi, brotli, websockets…
 # L'extra [curl-cffi] imite un navigateur : indispensable pour Dailymotion, Vimeo et d'autres sites.
 yt-dlp[default,curl-cffi]>=2025.11.12

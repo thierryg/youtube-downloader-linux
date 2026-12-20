@@ -25,19 +25,32 @@ l'interface correspondante. L'option `--ui ncurses|qt|gtk|plain` reste prioritai
    17 vidéos trouvées.
    Choisissez ce que vous voulez récupérer :
 
-   › Je veux          ◀ Audio seulement (musique) ▶
+   › Liens             17 vidéos   (Entrée : voir, coller, copier)
+     Je veux          ◀ Audio seulement (musique) ▶
      Format audio     ◀ MP3 — compatible partout ▶
      Qualité audio    ◀ 192 kb/s ▶
      Format vidéo       MP4 — compatible partout
      Qualité vidéo      1080p maximum
      En parallèle     ◀ 3 téléchargements à la fois ▶
-     Dossier          telechargements
+     Dossier          /home/moi/Téléchargements
 
         ▶  Démarrer le téléchargement
            Quitter
 
- ↑↓ choisir la ligne   ←→ changer la valeur   Entrée démarrer   q quitter
+ ↑↓ ligne   ←→ valeur   Entrée valider   Ctrl+V coller les liens   Ctrl+Y copier les liens   q quitter
 ```
+
+La ligne **Liens** ouvre la liste des URL, comme la zone « Liens vidéo » des versions Qt/GTK.
+L'assistant s'ouvre même sans `links.txt` : il suffit d'y coller ses liens.
+
+| Touche (écran Liens) | Action |
+|---|---|
+| saisie, `Ctrl+Maj+V`, clic du milieu | coller par le terminal (plusieurs lignes acceptées), `Entrée` pour ajouter |
+| `Ctrl+V` | coller le presse-papiers système (wl-clipboard, xclip, xsel ou pbpaste) |
+| `Ctrl+Y` / `Ctrl+A` | copier le lien sélectionné / tous les liens (outil système, sinon séquence OSC 52) |
+| `↑` `↓` `PgUp` `PgDn`, `Suppr` | choisir un lien, le retirer |
+| `Ctrl+X` / `Ctrl+U` | vider la liste / la ligne de saisie |
+| `Échap` | revenir au formulaire |
 
 Pendant le travail, un tableau de bord affiche une ligne par vidéo avec ses jauges
 **Téléchargement** et **Conversion**, plus une jauge globale, la vitesse et l'ETA :
@@ -174,11 +187,15 @@ generic-video-downloader -m audio -a opus -o ~/Musique -j 6      # Opus, 6 en pa
 | `↑` `↓` / `PgUp` `PgDn` | sélectionner une ligne (son URL, ses fichiers ou son erreur s'affichent en bas) |
 | `f` | réactiver le suivi automatique de la ligne en cours |
 | `q` / `Échap` / `Ctrl+C` | annuler proprement (2ᵉ `Ctrl+C` : sortie immédiate) |
+| `o` | une fois terminé : ouvrir le dossier (fichier de la ligne sélectionnée mis en évidence) |
+| `v` | une fois terminé : lire la ligne sélectionnée (sinon tout le lot) avec VLC |
 | `Entrée` | quitter une fois terminé |
 
 Un récapitulatif coloré s'affiche à la fin.
 
-Dans les fenêtres Qt/GTK : bouton *Annuler*, `Ctrl+Entrée` pour démarrer et `Ctrl+Q` pour quitter (Qt). Fermer la fenêtre pendant un téléchargement demande confirmation.
+Dans les fenêtres Qt/GTK : chaque ligne terminée a une icône **📂 Ouvrir dans le dossier**
+(le gestionnaire de fichiers s'ouvre avec le fichier sélectionné) ; à la fin du lot, la boîte
+« Téléchargement terminé » propose **Ouvrir le dossier** ou **Lire avec VLC**. Bouton *Annuler*, `Ctrl+Entrée` pour démarrer et `Ctrl+Q` pour quitter (Qt). Fermer la fenêtre pendant un téléchargement demande confirmation.
 
 ### Toutes les options
 
@@ -195,7 +212,7 @@ sortie :
   -b, --bitrate             128 | 160 | 192 | 256 | 320 | V0     (défaut : 192)
   -v, --video-format        mp4 | mkv | webm                     (défaut : mp4)
   -q, --quality             best | 2160 | 1440 | 1080 | 720 | 480 | 360 (défaut : 1080)
-  -o, --output DOSSIER      dossier de sortie                    (défaut : ./telechargements)
+  -o, --output DOSSIER      dossier de sortie                    (défaut : dossier Téléchargements)
   --no-cover                ne pas intégrer la pochette
   --force                   refaire même si le fichier existe déjà
 exécution :
@@ -248,8 +265,12 @@ exécution :
 
 ## Fichiers produits
 
+Par défaut, les fichiers vont dans votre dossier **Téléchargements**, dans la langue du bureau
+(`XDG_DOWNLOAD_DIR` de `~/.config/user-dirs.dirs` : `~/Téléchargements`, `~/Descargas`…, sinon
+`~/Downloads`). Option `-o`, ligne *Dossier* de l'assistant ou champ *Dossier* des fenêtres pour en changer.
+
 ```
-telechargements/
+~/Téléchargements/      # ou ~/Downloads, selon la langue de la session
 ├── Pharrell Williams - Happy (Official Video).mp3
 ├── Tom Rosenthal Go Solo (Lyric Video).mp4
 ├── .generic-video-downloader-archive.json   # vidéos déjà faites → relancer ne retélécharge rien

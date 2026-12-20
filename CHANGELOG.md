@@ -1,5 +1,19 @@
 # Changelog
 
+## Non publié
+* **ncurses : copier/coller des liens**, comme dans les versions Qt/GTK. Nouvelle ligne
+  *Liens* dans l'assistant : collage par le terminal ou depuis le presse-papiers (`Ctrl+V`),
+  copie d'un lien ou de tous (`Ctrl+Y` / `Ctrl+A`, via wl-clipboard, xclip, xsel, pbcopy ou
+  OSC 52), retrait d'un lien (`Suppr`). L'assistant s'ouvre même sans lien fourni.
+* **Dossier par défaut : Téléchargements de l'utilisateur**, dans sa langue (XDG_DOWNLOAD_DIR,
+  sinon `~/Downloads`), pour toutes les interfaces, au lieu de `./telechargements`.
+* **Qt/GTK : icône « Ouvrir dans le dossier » sur chaque vidéo** (le fichier est sélectionné
+  dans le gestionnaire de fichiers, via org.freedesktop.FileManager1).
+* **Fin de lot : « Ouvrir le dossier » ou « Lire avec VLC »** (boutons de la boîte de fin en
+  Qt/GTK, touches `o` / `v` en ncurses).
+* **VLC dans les dépendances** (optionnel) : `install.sh` / `--check-deps` proposent de
+  l'installer ; snap, Flatpak, macOS et Windows sont aussi reconnus.
+
 ## 4.0.0 — 2026-12-18
 * **Renommage** : `ytgrab` devient `generic-video-downloader` (commandes
   `generic-video-downloader`, `-ncurses`, `-qt`, `-gtk`, paquet `generic_video_downloader/`,

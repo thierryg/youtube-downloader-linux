@@ -39,7 +39,9 @@ Design patterns
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
+import functools
 import hashlib
 import importlib
 import importlib.metadata
@@ -76,7 +78,34 @@ REQUIREMENTS_QT = SCRIPT_DIR / "requirements-qt.txt"
 VENV_DIR = SCRIPT_DIR / ".venv"
 VENV_SYS_DIR = SCRIPT_DIR / ".venv-system"   # Python de la distribution (GTK, Qt si besoin)
 DEFAULT_LINKS_FILE = "links.txt"
-DEFAULT_OUTPUT = Path("telechargements")
+
+
+def default_download_dir() -> Path:
+    """Dossier « Téléchargements » de l'utilisateur, dans la langue de sa session.
+
+    Sous Linux/BSD : ``XDG_DOWNLOAD_DIR`` (environnement, puis ``~/.config/user-dirs.dirs``,
+    tenu à jour par xdg-user-dirs : ``~/Téléchargements``, ``~/Descargas``…). Ailleurs, ou à
+    défaut : ``~/Downloads`` (nom réel sous macOS et Windows, seul l'affichage y est traduit).
+    """
+    home = Path.home()
+    value = os.environ.get("XDG_DOWNLOAD_DIR")
+    if not value and os.name == "posix" and sys.platform != "darwin":
+        cfg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs"
+        try:
+            for line in cfg.read_text(encoding="utf-8").splitlines():
+                m = re.match(r'\s*XDG_DOWNLOAD_DIR\s*=\s*"(.*)"\s*$', line)
+                if m:
+                    value = m.group(1)
+        except OSError:
+            pass
+    if value:
+        path = Path(os.path.expandvars(value.replace("$HOME", str(home)))).expanduser()
+        if path.is_absolute() and path != home:   # xdg-user-dirs désactive un dossier en le faisant pointer sur $HOME
+            return path
+    return home / "Downloads"
+
+
+DEFAULT_OUTPUT = default_download_dir()
 REEXEC_ENV = "GVD_REEXEC"
 VERIFIED_ENV = "GVD_VERIFIED"   # « ui:python » déjà validé avant une relance
 YTDLP_MAX_AGE_DAYS = 60
@@ -502,6 +531,7 @@ class DependencyManager:
         ("brew", ["brew", "install"]),
     ]
     FFMPEG_PKGS = {pm: "ffmpeg" for pm in ("apt-get", "dnf", "pacman", "zypper", "brew")}
+    VLC_PKGS = {"apt-get": "vlc", "dnf": "vlc", "pacman": "vlc", "zypper": "vlc", "brew": "--cask vlc"}
     GTK_PKGS = {"apt-get": "python3-gi gir1.2-gtk-4.0 python3-venv",
                 "dnf": "python3-gobject gtk4", "pacman": "python-gobject gtk4",
                 "zypper": "python3-gobject typelib-1_0-Gtk-4_0"}
@@ -510,9 +540,10 @@ class DependencyManager:
                "pacman": "libglvnd libxkbcommon-x11 xcb-util-cursor fontconfig dbus",
                "zypper": "Mesa-libGL1 Mesa-libEGL1 libxkbcommon-x11-0 libxcb-cursor0 fontconfig libdbus-1-3"}
 
-    def __init__(self, prompter: Prompter, ui: str = "curses"):
+    def __init__(self, prompter: Prompter, ui: str = "curses", install_optional: bool = False):
         self.prompter = prompter
         self.ui = ui
+        self.install_optional = install_optional   # --check-deps (install.sh) : proposer aussi VLC
         self.ytdlp = PythonPackage("yt-dlp", "yt_dlp", "yt-dlp", REQUIREMENTS_FILE,
                                    "extraction / téléchargement des vidéos")
         self.curl_cffi = PythonPackage("curl_cffi", "curl_cffi", "curl_cffi", REQUIREMENTS_FILE,
@@ -530,6 +561,8 @@ class DependencyManager:
         self.jsruntime = SystemBinary("runtime JS", ["deno", "node", "bun"],
                                       "déchiffrement YouTube (recommandé)", {}, required=False,
                                       hint="https://docs.deno.com/runtime/getting_started/installation/")
+        self.vlc = SystemBinary("vlc", ["vlc"], "lecture des fichiers (« Lire avec VLC »)", self.VLC_PKGS,
+                                required=False, hint="sudo apt install vlc (ou snap / Flatpak org.videolan.VLC)")
 
     @property
     def python_packages(self) -> list[PythonPackage]:
@@ -545,7 +578,7 @@ class DependencyManager:
         deps += [self.ffmpeg, self.ffprobe]
         if self.ui == "qt" and os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
             deps.append(self.xcb_cursor)
-        deps.append(self.jsruntime)
+        deps += [self.jsruntime, self.vlc]
         return deps
 
     def report(self) -> None:
@@ -774,12 +807,24 @@ class DependencyManager:
             raise DependencyError(f"Installation de {what} échouée (code {rc}).")
 
     def _ensure_binaries(self) -> None:
-        deps = [self.ffmpeg, self.ffprobe, self.jsruntime]
+        deps = [self.ffmpeg, self.ffprobe, self.jsruntime, self.vlc]
         if self.xcb_cursor in self.all:
             deps.append(self.xcb_cursor)
         for dep in deps:
             if dep.is_available():
                 continue
+            if dep is self.vlc:
+                if Opener.vlc_command() is not None:      # snap, Flatpak, macOS, Windows
+                    continue
+                if self.install_optional:
+                    try:
+                        self._install_system_packages("VLC", dep.packages)
+                    except DependencyError as exc:
+                        warn(f"VLC non installé : {exc}")
+                    else:
+                        Opener.vlc_command.cache_clear()
+                        success("VLC installé.")
+                    continue
             if not dep.required:
                 warn(f"{dep.name} absent ({dep.description}) : certaines vidéos peuvent échouer. "
                      f"Installation : {dep.hint}")
@@ -1259,6 +1304,103 @@ def text_bar(frac: float, width: int, unicode_ok: bool = True) -> str:
 # ═════════════════════════════════════════════════════════════════════════════
 #  Téléchargement (yt-dlp)
 # ═════════════════════════════════════════════════════════════════════════════
+class Opener:
+    """Ouvre un fichier dans le gestionnaire de fichiers ou dans VLC (sans dépendance graphique).
+
+    Les commandes sont lancées détachées : l'interface ne reste jamais bloquée.
+    """
+
+    @staticmethod
+    def _spawn(cmd: list[str]) -> bool:
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
+            return True
+        except OSError:
+            return False
+
+    @staticmethod
+    def _show_items(uri: str) -> bool:
+        """Interface freedesktop FileManager1 : ouvre le dossier avec le fichier sélectionné."""
+        dest, obj = "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1"
+        if shutil.which("gdbus"):
+            cmd = ["gdbus", "call", "--session", "--dest", dest, "--object-path", obj,
+                   "--method", f"{dest}.ShowItems", f"['{uri}']", ""]
+        elif shutil.which("dbus-send"):
+            cmd = ["dbus-send", "--session", "--print-reply", f"--dest={dest}", obj,
+                   f"{dest}.ShowItems", f"array:string:{uri}", "string:"]
+        else:
+            return False
+        try:
+            return subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    @classmethod
+    def reveal_now(cls, path: Path) -> bool:
+        """Affiche ``path`` dans le gestionnaire de fichiers (fichier sélectionné si possible)."""
+        path = Path(path).expanduser()
+        if not path.exists():
+            path = path.parent
+            if not path.exists():
+                return False
+        path = path.resolve()
+        is_file = path.is_file()
+        folder = path.parent if is_file else path
+        if sys.platform == "darwin":
+            return cls._spawn(["open", "-R", str(path)] if is_file else ["open", str(folder)])
+        if os.name == "nt":
+            return cls._spawn(["explorer", f"/select,{path}"] if is_file else ["explorer", str(folder)])
+        # Le chemin est percent-encodé par as_uri() : ni apostrophe ni virgule ne subsistent.
+        if is_file and cls._show_items(path.as_uri()):
+            return True
+        for opener in (["xdg-open"], ["gio", "open"]):
+            if shutil.which(opener[0]):
+                return cls._spawn(opener + [str(folder)])
+        return False
+
+    @classmethod
+    def reveal(cls, path: Path) -> None:
+        """``reveal_now`` dans un fil séparé (l'appel D-Bus peut prendre un instant)."""
+        threading.Thread(target=cls.reveal_now, args=(path,), name="reveal", daemon=True).start()
+
+    @staticmethod
+    @functools.lru_cache(maxsize=1)
+    def vlc_command() -> Optional[tuple[str, ...]]:
+        """Commande de lancement de VLC (paquet, snap, Flatpak, macOS, Windows), ou None."""
+        found = shutil.which("vlc")
+        if found:
+            return (found,)
+        if sys.platform == "darwin" and Path("/Applications/VLC.app").exists():
+            return ("open", "-a", "VLC")
+        if os.name == "nt":
+            for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+                exe = Path(base or "") / "VideoLAN" / "VLC" / "vlc.exe"
+                if base and exe.exists():
+                    return (str(exe),)
+        if shutil.which("flatpak"):
+            try:
+                r = subprocess.run(["flatpak", "info", "org.videolan.VLC"], capture_output=True, timeout=5)
+                if r.returncode == 0:
+                    return ("flatpak", "run", "org.videolan.VLC")
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return None
+
+    @classmethod
+    def play_vlc(cls, paths: Iterable[Path]) -> bool:
+        """Ouvre les fichiers existants de ``paths`` dans VLC (en liste de lecture)."""
+        files = [str(Path(p).resolve()) for p in paths if Path(p).is_file()]
+        cmd = cls.vlc_command()
+        return bool(files and cmd) and cls._spawn(list(cmd) + files)
+
+
+def finished_outputs(tracks: Iterable[Track]) -> list[Path]:
+    """Fichiers produits (ou déjà présents) par un lot, dans l'ordre des vidéos."""
+    return [p for t in tracks if t.state in (State.DONE, State.SKIPPED) for p in t.outputs if p.exists()]
+
+
 class _YtDlpLogger:
     """Redirige yt-dlp vers le fichier de log (l'interface reste propre)."""
 
@@ -1792,31 +1934,146 @@ def build_choices() -> list[Choice]:
     ]
 
 
+class Clipboard:
+    """Presse-papiers système pour l'interface terminal.
+
+    Lecture et écriture via wl-clipboard (Wayland), xclip / xsel (X11), pbcopy (macOS)
+    ou termux ; à défaut, l'écriture passe par la séquence OSC 52, que la plupart des
+    terminaux récents relaient vers le presse-papiers (y compris à travers SSH).
+    """
+
+    READERS = [
+        ("WAYLAND_DISPLAY", ["wl-paste", "--no-newline"]),
+        ("DISPLAY", ["xclip", "-selection", "clipboard", "-o"]),
+        ("DISPLAY", ["xsel", "--clipboard", "--output"]),
+        (None, ["pbpaste"]),
+        (None, ["termux-clipboard-get"]),
+    ]
+    WRITERS = [
+        ("WAYLAND_DISPLAY", ["wl-copy"]),
+        ("DISPLAY", ["xclip", "-selection", "clipboard", "-i"]),
+        ("DISPLAY", ["xsel", "--clipboard", "--input"]),
+        (None, ["pbcopy"]),
+        (None, ["termux-clipboard-set"]),
+    ]
+
+    @staticmethod
+    def _tools(table: list[tuple[Optional[str], list[str]]]) -> list[list[str]]:
+        return [cmd for env, cmd in table if (env is None or os.environ.get(env)) and shutil.which(cmd[0])]
+
+    @classmethod
+    def get(cls) -> Optional[str]:
+        """Texte du presse-papiers, ou None si aucun outil n'est disponible."""
+        for cmd in cls._tools(cls.READERS):
+            try:
+                r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if r.returncode == 0:
+                return r.stdout.decode("utf-8", "replace")
+        return None
+
+    @classmethod
+    def set(cls, text: str) -> str:
+        """Copie ``text`` ; retourne le moyen employé (nom de l'outil ou « OSC 52 »)."""
+        for cmd in cls._tools(cls.WRITERS):
+            try:
+                # Pas de tube en sortie : xclip / wl-copy restent en arrière-plan pour servir la sélection.
+                r = subprocess.run(cmd, input=text.encode("utf-8"), stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=3)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if r.returncode == 0:
+                return cmd[0]
+        payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        sys.stdout.write(f"\033]52;c;{payload}\a")
+        sys.stdout.flush()
+        return "OSC 52"
+
+
+def parse_links(text: str, known: Iterable[Link] = ()) -> tuple[list[Link], int]:
+    """Nouveaux liens reconnus dans ``text`` (sans doublon avec ``known``) et nombre d'URLs ignorées.
+
+    Contrairement à ``UrlParser.extract``, ne journalise rien : utilisable sous curses.
+    """
+    seen = {ln.key for ln in known}
+    found, ignored = [], 0
+    for url in UrlParser.URL_RE.findall(text):
+        link = UrlParser.parse(url)
+        if link is None:
+            ignored += 1
+        elif link.key not in seen:
+            seen.add(link.key)
+            found.append(link)
+    return found, ignored
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}{'s' if n > 1 else ''}"
+
+
 class Wizard(ABC):
     @abstractmethod
-    def ask(self, settings: Settings, count: int) -> Optional[Settings]:
-        """Retourne les réglages validés, ou None si l'utilisateur abandonne."""
+    def ask(self, settings: Settings, links_text: str) -> Optional[tuple[Settings, str]]:
+        """Retourne les réglages validés et le texte des liens, ou None si l'utilisateur abandonne."""
+
+
+# Touches de contrôle (le formulaire est en mode raw : Ctrl+C arrive comme un caractère).
+CTRL_A, CTRL_C, CTRL_U, CTRL_V, CTRL_X, CTRL_Y = "\x01", "\x03", "\x15", "\x16", "\x18", "\x19"
 
 
 class CursesWizard(Wizard):
-    """Formulaire plein écran : ↑↓ ligne, ←→ valeur, Entrée démarrer."""
+    """Formulaire plein écran : ↑↓ ligne, ←→ valeur, Entrée démarrer ; écran « Liens » pour coller/copier."""
 
-    def ask(self, settings: Settings, count: int) -> Optional[Settings]:
+    def ask(self, settings: Settings, links_text: str) -> Optional[tuple[Settings, str]]:
         import curses
         self.c = curses
-        return curses.wrapper(self._loop, replace(settings), count)
+        self.links, _ = parse_links(links_text)
+        self.status = ""
+        chosen = curses.wrapper(self._loop, replace(settings))
+        return None if chosen is None else (chosen, "\n".join(ln.url for ln in self.links))
 
-    def _loop(self, scr: Any, s: Settings, count: int) -> Optional[Settings]:
+    def _paste_clipboard(self) -> None:
+        text = Clipboard.get()
+        if text is None:
+            self.status = ("Presse-papiers inaccessible (installez wl-clipboard, xclip ou xsel) : "
+                           "collez avec Ctrl+Maj+V ou le clic du milieu dans l'écran Liens.")
+            return
+        added, ignored = parse_links(text, self.links)
+        self.links += added
+        self.status = (f"{plural(len(added), 'lien')} ajouté{'s' if len(added) > 1 else ''} depuis le presse-papiers"
+                       + (f", {plural(ignored, 'URL')} non reconnue{'s' if ignored > 1 else ''}" if ignored else "")
+                       + "." if added or ignored else "Aucun lien dans le presse-papiers.")
+
+    def _copy(self, links: list[Link]) -> None:
+        if not links:
+            self.status = "Aucun lien à copier."
+            return
+        how = Clipboard.set("\n".join(ln.url for ln in links))
+        self.status = f"{plural(len(links), 'lien')} copié{'s' if len(links) > 1 else ''} ({how})."
+
+    def _read_key(self, scr: Any) -> Any:
+        try:
+            return scr.get_wch()
+        except self.c.error:
+            return None
+
+    def _loop(self, scr: Any, s: Settings) -> Optional[Settings]:
         c = self.c
         try:
             c.curs_set(0)
         except c.error:
             pass
+        c.raw()
+        try:
+            c.set_escdelay(25)
+        except (AttributeError, c.error):
+            pass
         colors = init_curses_colors(c)
         scr.keypad(True)
         choices = build_choices()
-        rows: list[str] = [ch.key for ch in choices] + ["output_dir", "start", "quit"]
-        cur = 0
+        rows: list[str] = ["links"] + [ch.key for ch in choices] + ["output_dir", "start", "quit"]
+        cur = 1 if self.links else 0
 
         def enabled(row: str) -> bool:
             ch = next((x for x in choices if x.key == row), None)
@@ -1839,9 +2096,11 @@ class CursesWizard(Wizard):
                 if scr.getch() in (ord("q"), 27):
                     return None
                 continue
+            count = len(self.links)
             put(scr, 0, 0, f" ♫ {APP_NAME} — Nouveau téléchargement ".ljust(w), colors.header)
-            put(scr, 2, 3, f"{count} vidéo{'s' if count > 1 else ''} trouvée{'s' if count > 1 else ''}.",
-                colors.bold)
+            put(scr, 2, 3, f"{plural(count, 'vidéo')} trouvée{'s' if count > 1 else ''}." if count else
+                "Aucun lien vidéo pour l'instant : ouvrez « Liens » pour en coller.",
+                colors.bold if count else colors.yellow)
             put(scr, 3, 3, "Choisissez ce que vous voulez récupérer :", colors.dim)
 
             y = 5
@@ -1857,7 +2116,11 @@ class CursesWizard(Wizard):
                     put(scr, y, 6, label, attr)
                     y += 1
                     continue
-                if row == "output_dir":
+                if row == "links":
+                    name = "Liens"
+                    value_txt = (f" {plural(count, 'vidéo')} " if count else " aucun ") + \
+                                ("  (Entrée : voir, coller, copier)" if selected else "")
+                elif row == "output_dir":
                     name, value = "Dossier", str(s.output_dir)
                     value_txt = f" {value} " + ("  (Entrée pour modifier)" if selected else "")
                 else:
@@ -1874,37 +2137,176 @@ class CursesWizard(Wizard):
             row = rows[cur]
             ch = next((x for x in choices if x.key == row), None)
             help_txt = ch.help if ch else {
+                "links": "Entrée ouvre la liste des liens : collez, ajoutez, retirez ou copiez des URL.",
                 "output_dir": "Dossier où seront enregistrés les fichiers (créé si besoin).",
                 "start": f"Récapitulatif : {s.describe()}",
                 "quit": "Quitter sans rien télécharger.",
             }[row]
+            if self.status:
+                put(scr, h - 5, 3, self.status[: w - 6], colors.cyan)
             put(scr, h - 4, 3, help_txt[: w - 6], colors.yellow)
-            put(scr, h - 2, 0, " ↑↓ choisir la ligne   ←→ changer la valeur   Entrée démarrer   q quitter ".ljust(w),
-                colors.footer)
+            put(scr, h - 2, 0, " ↑↓ ligne   ←→ valeur   Entrée valider   Ctrl+V coller les liens   "
+                               "Ctrl+Y copier les liens   q quitter ".ljust(w), colors.footer)
             scr.refresh()
 
-            key = scr.getch()
-            if key in (c.KEY_UP, ord("k")):
+            key = self._read_key(scr)
+            self.status = ""
+            if key in (c.KEY_UP, "k"):
                 cur = move(-1)
-            elif key in (c.KEY_DOWN, ord("j"), 9):
+            elif key in (c.KEY_DOWN, "j", "\t"):
                 cur = move(1)
-            elif key in (c.KEY_LEFT, c.KEY_RIGHT, ord("h"), ord("l"), ord(" ")) and ch and enabled(row):
-                step = -1 if key in (c.KEY_LEFT, ord("h")) else 1
+            elif key in (c.KEY_LEFT, c.KEY_RIGHT, "h", "l", " ") and ch and enabled(row):
+                step = -1 if key in (c.KEY_LEFT, "h") else 1
                 i = (ch.index_of(getattr(s, row)) + step) % len(ch.options)
                 setattr(s, row, ch.options[i][0])
-            elif key in (10, 13, c.KEY_ENTER):
+            elif key == CTRL_V:
+                self._paste_clipboard()
+            elif key == CTRL_Y:
+                self._copy(self.links)
+            elif key in ("\n", "\r", c.KEY_ENTER):
                 if row == "quit":
                     return None
+                if row == "links":
+                    self._links_screen(scr, colors)
+                    continue
                 if row == "output_dir":
                     new = self._edit(scr, y_of(rows, cur), str(s.output_dir), colors)
                     if new:
                         s.output_dir = Path(new).expanduser()
                     continue
+                if not self.links:
+                    self.status = "Ajoutez au moins un lien vidéo avant de démarrer."
+                    cur = 0
+                    continue
                 return s
-            elif key in (ord("q"), ord("Q"), 27):
+            elif key in ("q", "Q", "\x1b", CTRL_C):
                 return None
             elif key == c.KEY_RESIZE:
                 c.update_lines_cols()
+
+    def _links_screen(self, scr: Any, colors: "CursesColors") -> None:
+        """Liste des liens : saisie ou collage (terminal ou presse-papiers), retrait, copie."""
+        c = self.c
+        buf, sel, top = "", max(0, len(self.links) - 1), 0
+        self.status = ""
+
+        def commit() -> None:
+            nonlocal buf, sel
+            if not buf.strip():
+                buf = ""
+                return
+            added, ignored = parse_links(buf, self.links)
+            self.links += added
+            if added:
+                sel = len(self.links) - 1
+                self.status = f"{plural(len(added), 'lien')} ajouté{'s' if len(added) > 1 else ''}."
+            elif ignored:
+                self.status = "URL non reconnue (site non pris en charge, ou pas une vidéo) — voir --sites."
+            elif UrlParser.URL_RE.search(buf):
+                self.status = "Lien déjà présent dans la liste."
+            else:
+                self.status = "Aucune URL dans le texte saisi."
+            buf = ""
+
+        while True:
+            scr.erase()
+            h, w = scr.getmaxyx()
+            put(scr, 0, 0, f" ♫ {APP_NAME} — Liens vidéo ({len(self.links)}) ".ljust(w), colors.header)
+            put(scr, 2, 3, "Tapez ou collez des liens (Ctrl+Maj+V, clic du milieu, ou Ctrl+V pour le "
+                           "presse-papiers) :", colors.dim)
+            room = max(10, w - 8)
+            shown = buf.replace("\n", " ")[-room:]
+            put(scr, 3, 3, "> ", colors.cyan)
+            put(scr, 3, 5, shown, colors.bold)
+
+            list_y, list_h = 5, max(1, h - 11)
+            if not self.links:
+                put(scr, list_y, 5, "(aucun lien pour l'instant)", colors.disabled)
+            sel = min(sel, max(0, len(self.links) - 1))
+            if sel < top:
+                top = sel
+            elif sel >= top + list_h:
+                top = sel - list_h + 1
+            for i, ln in enumerate(self.links[top: top + list_h]):
+                n = top + i
+                put(scr, list_y + i, 3, fit(f"{n + 1:>3}. {ln.site:<14} {ln.url}", w - 4),
+                    colors.sel if n == sel else 0)
+            if len(self.links) > list_h:
+                put(scr, list_y + list_h, 3, f"… {top + 1}-{min(top + list_h, len(self.links))} "
+                                             f"sur {len(self.links)}", colors.dim)
+            if self.status:
+                put(scr, h - 4, 3, self.status[: w - 6], colors.yellow)
+            put(scr, h - 2, 0, " Entrée ajouter   ↑↓ choisir   Suppr retirer   Ctrl+V coller   Ctrl+Y copier "
+                               "le lien   Ctrl+A copier tout   Ctrl+X vider   Échap retour ".ljust(w), colors.footer)
+            try:
+                c.curs_set(1)
+            except c.error:
+                pass
+            scr.move(3, min(w - 1, 5 + len(shown)))
+            scr.refresh()
+
+            key = self._read_key(scr)
+            # Collage par le terminal : tout le texte arrive d'un coup, on le lit avant de redessiner.
+            scr.nodelay(True)
+            keys = [key]
+            while isinstance(keys[-1], str) and keys[-1] not in ("\x1b",):
+                nxt = self._read_key(scr)
+                if nxt is None:
+                    break
+                keys.append(nxt)
+            scr.nodelay(False)
+
+            for key in keys:
+                if key is None:
+                    continue
+                if isinstance(key, str) and key in ("\n", "\r"):
+                    commit()
+                elif key == c.KEY_ENTER:
+                    commit()
+                elif isinstance(key, str) and key.isprintable():
+                    buf += key
+                    self.status = ""
+                elif key in (c.KEY_BACKSPACE, "\x7f", "\b"):
+                    buf = buf[:-1]
+                elif key == CTRL_U:
+                    buf = ""
+                elif key == c.KEY_UP:
+                    sel = max(0, sel - 1)
+                elif key == c.KEY_DOWN:
+                    sel = min(len(self.links) - 1, sel + 1) if self.links else 0
+                elif key == c.KEY_PPAGE:
+                    sel = max(0, sel - list_h)
+                elif key == c.KEY_NPAGE:
+                    sel = min(len(self.links) - 1, sel + list_h) if self.links else 0
+                elif key == c.KEY_DC and self.links:
+                    gone = self.links.pop(sel)
+                    self.status = f"Retiré : {gone.url}"
+                elif key == CTRL_V:
+                    if buf.strip():
+                        commit()
+                    before = len(self.links)
+                    self._paste_clipboard()
+                    if len(self.links) > before:
+                        sel = len(self.links) - 1
+                elif key == CTRL_Y:
+                    self._copy(self.links[sel: sel + 1])
+                elif key == CTRL_A:
+                    self._copy(self.links)
+                elif key == CTRL_X:
+                    n = len(self.links)
+                    self.links.clear()
+                    buf = ""
+                    self.status = f"{plural(n, 'lien')} retiré{'s' if n > 1 else ''}." if n else ""
+                elif key in ("\x1b", CTRL_C, c.KEY_F10):
+                    if buf.strip():
+                        commit()
+                    try:
+                        c.curs_set(0)
+                    except c.error:
+                        pass
+                    return
+                elif key == c.KEY_RESIZE:
+                    c.update_lines_cols()
 
     def _edit(self, scr: Any, y: int, current: str, colors: "CursesColors") -> Optional[str]:
         c = self.c
@@ -1936,8 +2338,9 @@ def y_of(rows: list[str], cur: int) -> int:
 class TextWizard(Wizard):
     """Questions numérotées, pour l'interface texte."""
 
-    def ask(self, settings: Settings, count: int) -> Optional[Settings]:
+    def ask(self, settings: Settings, links_text: str) -> Optional[tuple[Settings, str]]:
         s = replace(settings)
+        count = len(parse_links(links_text)[0])
         say(Ansi.c(f"\n{count} vidéo(s) trouvée(s). Réglages (Entrée = valeur proposée) :", "bold"))
         try:
             for ch in build_choices():
@@ -1962,7 +2365,7 @@ class TextWizard(Wizard):
         except EOFError:
             return None
         say(f"\n{Ansi.c('Récapitulatif :', 'bold')} {s.describe()} → {s.output_dir}")
-        return s if Prompter(False).confirm("Lancer le téléchargement ?") else None
+        return (s, links_text) if Prompter(False).confirm("Lancer le téléchargement ?") else None
 
 
 def create_wizard(ui: str) -> Wizard:
@@ -2137,6 +2540,7 @@ class CursesView(View):
         self.follow = True
         self.uni = "utf" in (locale.getpreferredencoding(False) or "").lower()
         self.col = CursesColors()
+        self.notice = ""
 
     def _state_attr(self, s: State) -> int:
         col = self.col
@@ -2213,6 +2617,8 @@ class CursesView(View):
             else:
                 where = "  →  " + ", ".join(p.name for p in t.outputs) if t.outputs else ""
                 put(scr, y + 1, 0, fit(f" #{t.index} {t.url}{where}", w), col.dim)
+        if self.notice:
+            put(scr, y + 1, 0, fit(f" {self.notice}", w).ljust(w), col.yellow)
 
         label = f" Global {overall * 100:5.1f}% "
         put(scr, y + 2, 0, label, col.bold)
@@ -2235,7 +2641,7 @@ class CursesView(View):
         if manager.cancel_event.is_set() and not finished:
             status = " Annulation en cours… "
         elif finished:
-            status = " Terminé ! Appuyez sur Entrée ou q pour quitter "
+            status = " Terminé !   o ouvrir le dossier   v lire avec VLC   Entrée / q quitter "
         else:
             status = " q quitter   ↑↓ voir le détail d'une ligne   f suivi automatique "
         put(scr, h - 1, 0, fit(status, w).ljust(w - 1), col.footer)
@@ -2265,14 +2671,35 @@ class CursesView(View):
                 manager.cancel()
             elif finished and key in (10, 13, c.KEY_ENTER):
                 break
+            elif finished and key in (ord("o"), ord("O"), ord("v"), ord("V")):
+                self.notice = self._open_result(key in (ord("o"), ord("O")))
+                continue
             elif key in (c.KEY_UP, ord("k"), c.KEY_DOWN, ord("j"), c.KEY_PPAGE, c.KEY_NPAGE):
                 self.follow = False
+                self.notice = ""
                 self.selected += {c.KEY_UP: -1, ord("k"): -1, c.KEY_DOWN: 1, ord("j"): 1,
                                   c.KEY_PPAGE: -10, c.KEY_NPAGE: 10}[key]
             elif key in (ord("f"), ord("F")):
                 self.follow = not self.follow
             elif key == c.KEY_RESIZE:
                 c.update_lines_cols()
+
+    def _open_result(self, folder: bool) -> str:
+        """Touche o / v en fin de lot : fichier sélectionné en priorité, sinon tout le lot."""
+        tracks = self.store.snapshot()
+        sel = tracks[self.selected] if 0 <= self.selected < len(tracks) else None
+        mine = [p for p in (sel.outputs if sel else []) if p.exists()]
+        files = mine or finished_outputs(tracks)
+        if folder:
+            Opener.reveal(files[0] if files else self.config.output_dir)
+            return f"Ouverture de {self.config.output_dir}…"
+        if not files:
+            return "Aucun fichier à lire."
+        if Opener.vlc_command() is None:
+            return "VLC est introuvable (paquet vlc, snap ou Flatpak org.videolan.VLC)."
+        if not Opener.play_vlc(files):
+            return "Impossible de lancer VLC."
+        return f"VLC : {plural(len(files), 'fichier')}."
 
     def run(self, manager: JobManager) -> Summary:
         try:
@@ -2553,7 +2980,7 @@ class Application:
                  "bascule sur l'interface terminal.")
             self.ui = "auto"
         ui = resolve_ui(self.ui)
-        DependencyManager(Prompter(a.yes), ui).ensure()
+        DependencyManager(Prompter(a.yes), ui, install_optional=a.check_deps).ensure()
         if a.check_deps:
             success("Toutes les dépendances obligatoires sont présentes.")
             return EXIT_OK
@@ -2561,21 +2988,28 @@ class Application:
             self.ui = ui
             return self._run_gui()
 
+        no_links = ("Aucune URL vidéo reconnue : passez des URLs, -f fichier.txt, ou créez links.txt "
+                    "(sites pris en charge : --sites).")
         ids = UrlParser.extract(self._collect_text(read_stdin=True))
-        if not ids:
-            error("Aucune URL vidéo reconnue : passez des URLs, -f fichier.txt, ou créez links.txt "
-                  "(sites pris en charge : --sites).")
+        wizard = self._wizard_wanted()
+        # L'assistant ncurses permet de coller des liens : il s'ouvre même sans lien.
+        if not ids and not (wizard and ui == "curses"):
+            error(no_links)
             return EXIT_USAGE
-        if a.limit:
-            ids = ids[: a.limit]
 
         settings = self._settings_from_args()
-        if self._wizard_wanted():
-            chosen = create_wizard(ui).ask(settings, len(ids))
+        if wizard:
+            chosen = create_wizard(ui).ask(settings, "\n".join(ln.url for ln in ids))
             if chosen is None:
                 info("Abandon, rien n'a été téléchargé.")
                 return EXIT_OK
-            settings = chosen
+            settings, text = chosen
+            ids = UrlParser.extract(text)
+            if not ids:
+                error(no_links)
+                return EXIT_USAGE
+        if a.limit:
+            ids = ids[: a.limit]
 
         session = Session(settings, ids, embed_cover=not a.no_cover, retries=a.retries, force=a.force,
                           log_file=a.log, verbose=a.verbose and ui == "plain")
@@ -2618,7 +3052,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     g.add_argument("-b", "--bitrate", choices=AUDIO_BITRATES, help="qualité audio en kb/s (défaut : 192)")
     g.add_argument("-v", "--video-format", choices=list(VIDEO_FORMATS), help="format vidéo (défaut : mp4)")
     g.add_argument("-q", "--quality", choices=VIDEO_QUALITIES, help="hauteur max de la vidéo (défaut : 1080)")
-    g.add_argument("-o", "--output", type=Path, help=f"dossier de sortie (défaut : ./{DEFAULT_OUTPUT})")
+    g.add_argument("-o", "--output", type=Path, help=f"dossier de sortie (défaut : {DEFAULT_OUTPUT})")
     g.add_argument("--no-cover", action="store_true", help="ne pas intégrer la miniature comme pochette")
     g.add_argument("--force", action="store_true", help="refaire même si le fichier existe déjà")
     g = p.add_argument_group("exécution")

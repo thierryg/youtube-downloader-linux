@@ -16,10 +16,12 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QIco
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFormLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
-                               QSplitter, QStyle, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QSplitter, QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
+                               QWidget)
 
-from generic_video_downloader.core import (APP_NAME, MODES, GuiController, Settings, State, Track, __version__,
-                            build_choices, human_eta, human_size)
+from generic_video_downloader.core import (APP_NAME, DEFAULT_OUTPUT, MODES, GuiController, Opener, Settings, State,
+                                           Track, __version__, build_choices, finished_outputs, human_eta,
+                                           human_size)
 
 STATE_COLORS = {
     State.PENDING: "#7f8c8d", State.RESOLVING: "#2c6fbb", State.DOWNLOADING: "#0a84a5",
@@ -32,7 +34,8 @@ BAR_STYLE = ("QProgressBar {{ border: 1px solid palette(mid); border-radius: 4px
 
 class MainWindow(QMainWindow):
     REFRESH_MS = 150
-    COLUMNS = ["#", "État", "Titre", "Téléchargement", "Conversion", "Infos"]
+    COLUMNS = ["#", "État", "Titre", "Téléchargement", "Conversion", "Infos", ""]
+    FOLDER_COL = 6
 
     def __init__(self, controller: GuiController):
         super().__init__()
@@ -146,11 +149,12 @@ class MainWindow(QMainWindow):
         hh = self.table.horizontalHeader()
         for col, mode in enumerate([QHeaderView.ResizeToContents, QHeaderView.ResizeToContents,
                                     QHeaderView.Stretch, QHeaderView.Fixed, QHeaderView.Fixed,
-                                    QHeaderView.Interactive]):
+                                    QHeaderView.Interactive, QHeaderView.Fixed]):
             hh.setSectionResizeMode(col, mode)
         self.table.setColumnWidth(3, 170)
         self.table.setColumnWidth(4, 170)
         self.table.setColumnWidth(5, 210)
+        self.table.setColumnWidth(self.FOLDER_COL, 36)
         self.table.cellDoubleClicked.connect(self._open_row)
         self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         root.addWidget(self.table, 1)
@@ -169,7 +173,7 @@ class MainWindow(QMainWindow):
         self.status = QLabel("Prêt.")
         root.addWidget(self.status)
         self.statusBar().showMessage(f"{APP_NAME} v{__version__} — double-cliquez sur une ligne terminée "
-                                     "pour ouvrir le fichier")
+                                     "pour ouvrir le fichier, icône dossier pour la voir dans son dossier")
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.start)
         QShortcut(QKeySequence("Ctrl+Q"), self, activated=self.close)
 
@@ -184,7 +188,7 @@ class MainWindow(QMainWindow):
 
     def current_settings(self) -> Settings:
         values = {key: cb.currentData() for key, (_, cb) in self.combos.items()}
-        return Settings(output_dir=Path(self.dir_edit.text().strip() or "telechargements").expanduser(), **values)
+        return Settings(output_dir=Path(self.dir_edit.text().strip() or str(DEFAULT_OUTPUT)).expanduser(), **values)
 
     def _on_settings_changed(self, *_: object) -> None:
         s = self.current_settings()
@@ -230,6 +234,32 @@ class MainWindow(QMainWindow):
         if d.exists():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))
 
+    def reveal(self, path: Path) -> None:
+        """Ouvre le dossier du fichier dans le gestionnaire de fichiers, fichier sélectionné."""
+        Opener.reveal(path)
+        self.statusBar().showMessage(f"Ouverture du dossier de {path.name}…", 4000)
+
+    def play_vlc(self, files: list[Path]) -> None:
+        if Opener.vlc_command() is None:
+            self._message(QMessageBox.Warning, "VLC introuvable",
+                          "VLC n'est pas installé (paquet vlc, snap ou Flatpak org.videolan.VLC).")
+        elif not Opener.play_vlc(files):
+            self._message(QMessageBox.Warning, "VLC", "Impossible de lancer VLC.")
+
+    def _folder_button(self, row: int) -> QToolButton:
+        btn = QToolButton()
+        btn.setIcon(QIcon.fromTheme("folder-open", self.style().standardIcon(QStyle.SP_DirOpenIcon)))
+        btn.setAutoRaise(True)
+        btn.setToolTip("Ouvrir dans le dossier")
+        btn.setEnabled(False)
+        btn.clicked.connect(lambda _=False, r=row: self._reveal_row(r))
+        return btn
+
+    def _reveal_row(self, row: int) -> None:
+        tracks = self.controller.snapshot()
+        if 0 <= row < len(tracks) and tracks[row].outputs:
+            self.reveal(tracks[row].outputs[0])
+
     def _open_row(self, row: int, _col: int) -> None:
         tracks = self.controller.snapshot()
         if 0 <= row < len(tracks):
@@ -266,6 +296,7 @@ class MainWindow(QMainWindow):
             self.table.item(r, 0).setTextAlignment(Qt.AlignCenter)
             self.table.setCellWidget(r, 3, self._bar("#0a84a5"))
             self.table.setCellWidget(r, 4, self._bar("#8e44ad"))
+            self.table.setCellWidget(r, self.FOLDER_COL, self._folder_button(r))
         self._rows_for = self.controller.session
 
     def refresh(self) -> None:
@@ -310,6 +341,10 @@ class MainWindow(QMainWindow):
         info.setText(extra)
         info.setForeground(QColor(STATE_COLORS[State.FAILED]) if t.state is State.FAILED else QColor())
         info.setToolTip(t.message)
+        folder = self.table.cellWidget(r, self.FOLDER_COL)
+        has_file = any(p.exists() for p in t.outputs)
+        if folder is not None and folder.isEnabled() != has_file:
+            folder.setEnabled(has_file)
 
     def _on_finished(self, tracks: list[Track]) -> None:
         self._set_running(False)
@@ -324,8 +359,30 @@ class MainWindow(QMainWindow):
         self.last_message = text
         self.statusBar().showMessage(text.splitlines()[0])
         QApplication.alert(self)
-        self._message(QMessageBox.Warning if failed else QMessageBox.Information,
-                      "Téléchargement terminé", text)
+        files = finished_outputs(tracks)
+        if not files or not self.interactive:
+            self._message(QMessageBox.Warning if failed else QMessageBox.Information,
+                          "Téléchargement terminé", text)
+            return
+        box = QMessageBox(QMessageBox.Warning if failed else QMessageBox.Information,
+                          "Téléchargement terminé", text, QMessageBox.NoButton, self)
+        folder = box.addButton("Ouvrir le dossier", QMessageBox.ActionRole)
+        folder.setIcon(QIcon.fromTheme("folder-open", self.style().standardIcon(QStyle.SP_DirOpenIcon)))
+        vlc = box.addButton("Lire avec VLC", QMessageBox.ActionRole)
+        vlc.setIcon(QIcon.fromTheme("vlc", self.style().standardIcon(QStyle.SP_MediaPlay)))
+        vlc.setEnabled(Opener.vlc_command() is not None)
+        if not vlc.isEnabled():
+            vlc.setToolTip("VLC n'est pas installé")
+        box.addButton("Fermer", QMessageBox.RejectRole)
+        box.setDefaultButton(folder)
+
+        def clicked(button) -> None:
+            if button is folder:
+                self.reveal(files[0])
+            elif button is vlc:
+                self.play_vlc(files)
+        box.buttonClicked.connect(clicked)
+        box.open()  # non bloquant
 
     # ── fermeture ─────────────────────────────────────────────────────────
     def closeEvent(self, event) -> None:  # noqa: N802 (API Qt)

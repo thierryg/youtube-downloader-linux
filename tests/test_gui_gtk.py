@@ -96,4 +96,10 @@ def test_full_download_updates_rows(tmp_path, media) -> None:  # noqa: F811
     assert w.global_bar.get_fraction() == 1.0
     assert w.last_message.startswith("2 réussie(s)")
     assert len(list(tmp_path.glob("*.m4a"))) == 2
+    revealed: list[Path] = []
+    row = w.rows[0]
+    row.on_reveal = revealed.append                # bouton « Ouvrir dans le dossier » de la ligne
+    assert row.folder.get_sensitive()
+    row.folder.emit("clicked")
+    assert revealed and revealed[0].suffix == ".m4a"
     w.destroy()

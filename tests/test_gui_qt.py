@@ -91,6 +91,12 @@ def test_full_download_updates_table(qapp, tmp_path, media) -> None:  # noqa: F8
     assert w.global_bar.value() == 1000
     assert w.last_message.startswith("2 réussie(s)")
     assert len(list(tmp_path.glob("*.mp3"))) == 2 and len(list(tmp_path.glob("*.mp4"))) == 2
+    revealed: list[Path] = []
+    w.reveal = revealed.append                     # bouton « Ouvrir dans le dossier » de chaque ligne
+    folder = w.table.cellWidget(1, w.FOLDER_COL)
+    assert folder.isEnabled()
+    folder.click()
+    assert revealed and revealed[0].parent == tmp_path
     shot = os.environ.get("GVD_SCREENSHOT_DIR")
     if shot:
         w.resize(1180, 640)
